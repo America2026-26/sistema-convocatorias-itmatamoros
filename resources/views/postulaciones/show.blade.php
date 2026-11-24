@@ -5,9 +5,18 @@
 @section('content')
     <section class="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <x-back-button href="{{ route('postulaciones.index') }}" label="Volver a mis postulaciones" />
-        @php($perfil = data_get($postulacion->informacion, 'perfil', []))
+        @php
+            $perfil = data_get($postulacion->informacion, 'perfil', []);
+        @endphp
         @if (session('status'))
             <p role="status" class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ session('status') }}</p>
+        @endif
+        @if ($errors->any())
+            <div role="alert" class="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+                @foreach ($errors->all() as $error)
+                    <p>{{ $error }}</p>
+                @endforeach
+            </div>
         @endif
         @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_RETURNED)
             <div class="mt-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -22,6 +31,133 @@
             <p class="mt-4 inline-flex rounded-full bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-800">
                 Estatus: {{ $postulacion->estatus === \App\Models\Postulacion::STATUS_RETURNED ? 'Devuelta para edición' : ucfirst($postulacion->estatus) }}
             </p>
+            @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING)
+                @if ($postulacion->devolucion_solicitada_en)
+                    <p class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+                        Tu solicitud para corregir el expediente fue enviada el
+                        {{ $postulacion->devolucion_solicitada_en->format('d/m/Y H:i') }}. El administrador la revisará.
+                    </p>
+                @elseif ($postulacion->convocatoria->isOpen())
+                    <form action="{{ route('postulaciones.request-editing', $postulacion) }}" method="POST"
+                        class="mt-4 flex flex-col gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                        @csrf
+                        <p class="text-sm text-gray-700">¿Necesitas corregir tus documentos? Solicita al administrador que habilite la edición antes del cierre.</p>
+                        <button type="submit" class="shrink-0 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-700">
+                            Solicitar corrección
+                        </button>
+                    </form>
+                @endif
+            @endif
+            @if ($postulacion->resultado_final)
+                <div class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+                    <h2 class="font-semibold text-emerald-950">Resultado del segundo filtro</h2>
+                    <p class="mt-1 text-sm text-emerald-900">
+                        {{ $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED ? 'Aprobado' : 'No aprobado' }}
+                    </p>
+                    @if ($postulacion->documento_resultado_path)
+                        <a href="{{ route('postulaciones.resultado', $postulacion) }}"
+                            class="mt-3 inline-flex rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-900">
+                            Descargar PDF del resultado
+                        </a>
+                    @endif
+                </div>
+            @endif
+
+            @if ($postulacion->inconformidad)
+                @php
+                    $inconformidad = $postulacion->inconformidad;
+                @endphp
+                <section class="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4 sm:p-5">
+                    <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <h2 class="font-semibold text-violet-950">Seguimiento de inconformidad</h2>
+                        <span @class([
+                            'w-fit rounded-full px-3 py-1 text-xs font-semibold',
+                            'bg-amber-100 text-amber-900' => $inconformidad->estatus === \App\Models\Inconformidad::STATUS_PENDING,
+                            'bg-emerald-100 text-emerald-900' => $inconformidad->estatus === \App\Models\Inconformidad::STATUS_PROCEDENTE,
+                            'bg-red-100 text-red-900' => $inconformidad->estatus === \App\Models\Inconformidad::STATUS_NO_PROCEDENTE,
+                        ])>
+                            {{ match ($inconformidad->estatus) {
+                                \App\Models\Inconformidad::STATUS_PENDING => 'Pendiente de segunda revisión',
+                                \App\Models\Inconformidad::STATUS_PROCEDENTE => 'Procedente',
+                                \App\Models\Inconformidad::STATUS_NO_PROCEDENTE => 'No procedente',
+                                default => ucfirst($inconformidad->estatus),
+                            } }}
+                        </span>
+                    </div>
+                    <p class="mt-2 text-sm text-violet-950">{{ $inconformidad->motivo }}</p>
+                    @if ($inconformidad->revisado_en)
+                        <p class="mt-2 text-xs text-violet-900">Revisada el {{ $inconformidad->revisado_en->format('d/m/Y H:i') }}</p>
+                    @endif
+                    @if ($inconformidad->comentarios_resolucion)
+                        <div class="mt-3 rounded-lg border border-violet-200 bg-white/70 p-3">
+                            <h3 class="text-sm font-semibold text-violet-950">Respuesta del dictaminador</h3>
+                            <p class="mt-1 whitespace-pre-line text-sm text-violet-900">{{ $inconformidad->comentarios_resolucion }}</p>
+                        </div>
+                    @endif
+
+                    <x-postulacion-pdf-viewer
+                        :postulacion="$postulacion"
+                        :documents="collect()"
+                        document-route="postulaciones.documento-requerido"
+                        :legacy-url="route('postulaciones.inconformidades.documento', $postulacion)"
+                        legacy-title="PDF de inconformidad"
+                        legacy-aria-label="Mostrar PDF de inconformidad"
+                        :viewer-key="'inconformidad-'.$inconformidad->id"
+                        heading="Documento presentado"
+                    />
+                    <a href="{{ route('postulaciones.inconformidades.documento', ['postulacion' => $postulacion, 'download' => 1]) }}"
+                        class="mt-3 inline-flex rounded-lg border border-violet-300 bg-white px-4 py-2 text-sm font-semibold text-violet-950 transition hover:bg-violet-100">
+                        Descargar PDF de inconformidad
+                    </a>
+                </section>
+            @endif
+            @if (! $postulacion->inconformidad && $postulacion->estatus === \App\Models\Postulacion::STATUS_APPROVED && $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_NOT_APPROVED)
+                @php
+                    $inconformidadDeadline = $postulacion->inconformidadDeadline();
+                    $inconformidadPeriodOpen = $postulacion->isInconformidadPeriodOpen();
+                @endphp
+                <section class="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4 sm:p-5">
+                    <h2 class="font-semibold text-violet-950">Solicitar una segunda revisión</h2>
+                    <p class="mt-1 text-sm text-violet-900">
+                        Puedes presentar una inconformidad con el motivo y su PDF. Solo se permite una solicitud por expediente.
+                    </p>
+                    @if ($inconformidadPeriodOpen)
+                        <p class="mt-2 text-sm text-violet-900">
+                            Puedes enviarla hasta el {{ $inconformidadDeadline->format('d/m/Y') }} (10 días hábiles después del dictamen).
+                        </p>
+                    <form action="{{ route('postulaciones.inconformidades.store', $postulacion) }}" method="POST"
+                        enctype="multipart/form-data" class="mt-4 space-y-4">
+                        @csrf
+                        <label class="block text-sm font-medium text-violet-950">
+                            Motivo de inconformidad
+                            <textarea name="motivo" rows="5" maxlength="10000" required
+                                class="mt-1 block w-full rounded-lg border-violet-300 bg-white text-sm text-gray-900 focus:border-violet-700 focus:ring-violet-700">{{ old('motivo') }}</textarea>
+                        </label>
+                        <label class="block text-sm font-medium text-violet-950">
+                            PDF de inconformidad (máximo 10 MB)
+                            <input type="file" name="documento" accept="application/pdf,.pdf" required
+                                class="mt-1 block w-full rounded-lg border border-violet-300 bg-white p-2 text-sm text-gray-900">
+                        </label>
+                        <button type="submit"
+                            class="rounded-lg bg-violet-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-violet-800 focus:outline-none focus:ring-2 focus:ring-violet-700 focus:ring-offset-2">
+                            Enviar inconformidad
+                        </button>
+                    </form>
+                    @else
+                        <p role="status" class="mt-3 text-sm text-violet-900">
+                            @if ($inconformidadDeadline)
+                                El plazo de 10 días hábiles para presentar una inconformidad ya venció el {{ $inconformidadDeadline->format('d/m/Y') }}.
+                            @else
+                                No se encontró la fecha del dictamen y el plazo para presentar una inconformidad no está disponible.
+                            @endif
+                        </p>
+                        <button type="button" disabled
+                            class="mt-3 cursor-not-allowed rounded-lg bg-violet-300 px-4 py-2.5 text-sm font-semibold text-violet-800">
+                            Plazo de inconformidad vencido
+                        </button>
+                    @endif
+                </section>
+            @endif
 
             <section class="mt-6 border-t border-gray-100 pt-5">
                 <h2 class="font-bold text-gray-900">Información compartida</h2>
@@ -51,7 +187,9 @@
 
             @if ($postulacion->comentarios_revision)
                 <div class="mt-6 rounded-lg bg-rose-50 p-4">
-                    <h2 class="font-semibold text-rose-950">Observaciones</h2>
+                    <h2 class="font-semibold text-rose-950">
+                        {{ $postulacion->estatus === \App\Models\Postulacion::STATUS_APPROVED ? 'Indicaciones para el segundo filtro' : 'Observaciones' }}
+                    </h2>
                     <p class="mt-2 whitespace-pre-line text-sm text-gray-700">{{ $postulacion->comentarios_revision }}</p>
                 </div>
             @endif

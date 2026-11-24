@@ -8,6 +8,7 @@ use App\Models\Postulacion;
 use App\Models\PostulacionDocumento;
 use App\Models\User;
 use App\Notifications\NuevaPostulacion;
+use App\Notifications\SolicitudDevolucionPostulacion;
 use App\Services\OneDriveDocumentStorage;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
@@ -39,8 +40,59 @@ class PostulacionController extends Controller
         abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
 
         return view('postulaciones.show', [
-            'postulacion' => $postulacion->load(['convocatoria', 'documentos']),
+            'postulacion' => $postulacion->load(['convocatoria', 'documentos', 'inconformidad']),
         ]);
+    }
+
+    public function requestEditing(Request $request, Postulacion $postulacion): RedirectResponse
+    {
+        abort_unless($request->user()->role === User::ROLE_USER, 403);
+        abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
+
+        DB::transaction(function () use ($request, $postulacion): void {
+            $convocatoria = Convocatoria::query()
+                ->lockForUpdate()
+                ->findOrFail($postulacion->convocatoria_id);
+            $postulacion = Postulacion::query()
+                ->lockForUpdate()
+                ->findOrFail($postulacion->id);
+
+            if ($postulacion->estatus !== Postulacion::STATUS_PENDING) {
+                throw ValidationException::withMessages([
+                    'postulacion' => 'Solo puedes solicitar correcciones mientras tu postulación está pendiente.',
+                ]);
+            }
+
+            if (! $convocatoria->isOpen()) {
+                throw ValidationException::withMessages([
+                    'convocatoria' => 'Solo puedes solicitar correcciones antes del cierre de la convocatoria.',
+                ]);
+            }
+
+            if ($postulacion->devolucion_solicitada_en !== null) {
+                throw ValidationException::withMessages([
+                    'postulacion' => 'Ya enviaste una solicitud de corrección para este expediente.',
+                ]);
+            }
+
+            $postulacion->update([
+                'devolucion_solicitada_en' => now(),
+            ]);
+
+            AuditLog::record('postulacion.editing_requested', $request->user(), $request->user(), [
+                'postulacion_id' => $postulacion->id,
+                'convocatoria_id' => $postulacion->convocatoria_id,
+            ]);
+
+            $postulacion->load(['user', 'convocatoria']);
+            User::query()
+                ->where('role', User::ROLE_ADMIN)
+                ->get()
+                ->each(fn (User $admin) => $admin->notify(new SolicitudDevolucionPostulacion($postulacion)));
+        });
+
+        return redirect()->route('postulaciones.show', $postulacion)
+            ->with('status', 'Tu solicitud de corrección fue enviada al administrador.');
     }
 
     public function edit(Request $request, Postulacion $postulacion): View
@@ -49,7 +101,9 @@ class PostulacionController extends Controller
         abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
         abort_unless($postulacion->estatus === Postulacion::STATUS_RETURNED, 403);
 
-        $postulacion->load(['convocatoria', 'documentos']);
+        $postulacion->load('convocatoria');
+        abort_unless($postulacion->convocatoria->isOpen(), 403);
+        $postulacion->load('documentos');
 
         return view('postulaciones.edit', [
             'postulacion' => $postulacion,
@@ -66,7 +120,10 @@ class PostulacionController extends Controller
         abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
         abort_unless($postulacion->estatus === Postulacion::STATUS_RETURNED, 403);
 
-        $requirements = $postulacion->convocatoria->applicantDocumentRequirements();
+        $convocatoria = $postulacion->convocatoria;
+        abort_unless($convocatoria->isOpen(), 403);
+
+        $requirements = $convocatoria->applicantDocumentRequirements();
         $rules = [
             'informacion' => ['nullable', 'string', 'max:10000'],
             'documentos' => ['nullable', 'array:'.implode(',', array_keys($requirements))],
@@ -108,12 +165,16 @@ class PostulacionController extends Controller
             $postulacion = DB::transaction(function () use (
                 $request,
                 $postulacion,
+                $convocatoria,
                 $requirements,
                 $replacementKeys,
                 $information,
                 $uploadedPaths,
                 &$oldDocuments,
             ): Postulacion {
+                $convocatoria = Convocatoria::query()
+                    ->lockForUpdate()
+                    ->findOrFail($convocatoria->id);
                 $postulacion = Postulacion::query()
                     ->lockForUpdate()
                     ->findOrFail($postulacion->id);
@@ -123,6 +184,12 @@ class PostulacionController extends Controller
                 if ($postulacion->estatus !== Postulacion::STATUS_RETURNED) {
                     throw ValidationException::withMessages([
                         'expediente' => 'Este expediente ya no está habilitado para edición.',
+                    ]);
+                }
+
+                if (! $convocatoria->isOpen()) {
+                    throw ValidationException::withMessages([
+                        'expediente' => 'La convocatoria cerró y el expediente ya no se puede corregir.',
                     ]);
                 }
 
@@ -157,13 +224,20 @@ class PostulacionController extends Controller
                     } else {
                         $postulacion->documentos()->create([
                             'clave' => $key,
-                            'nombre' => $requirement['label'],
+                            'nombre' => $requirements[$key]['label'],
                             'path' => $path,
                             'storage_disk' => PostulacionDocumento::STORAGE_DISK_LOCAL,
                         ]);
                     }
 
                     $replacedDocumentKeys[] = $key;
+                }
+
+                if ($postulacion->documento_resultado_path && $postulacion->documento_resultado_storage_disk) {
+                    $oldDocuments[] = [
+                        'disk' => $postulacion->documento_resultado_storage_disk,
+                        'path' => $postulacion->documento_resultado_path,
+                    ];
                 }
 
                 $postulacion->update([
@@ -175,6 +249,12 @@ class PostulacionController extends Controller
                     'revisado_por' => null,
                     'revisado_en' => null,
                     'comentarios_revision' => null,
+                    'devolucion_solicitada_en' => null,
+                    'resultado_final' => null,
+                    'documento_resultado_path' => null,
+                    'documento_resultado_storage_disk' => null,
+                    'resultado_revisado_por' => null,
+                    'resultado_revisado_en' => null,
                 ]);
 
                 AuditLog::record('postulacion.resubmitted', $request->user(), $request->user(), [
@@ -185,8 +265,8 @@ class PostulacionController extends Controller
                 ]);
 
                 $postulacion->load(['user', 'convocatoria']);
-                $message = $postulacion->user->name.' actualizó su expediente de '
-                    .$postulacion->convocatoria->titulo.' para una nueva revisión.';
+                $message = 'Se actualizó un expediente de la convocatoria '
+                    .$postulacion->convocatoria->titulo.'. Consulta el conteo de postulantes.';
 
                 User::query()
                     ->where('role', User::ROLE_REVIEWER)
@@ -410,6 +490,22 @@ class PostulacionController extends Controller
             $postulacion->documento_storage_disk,
             $postulacion->documento_path,
             'expediente-'.$postulacion->id.'.pdf',
+        );
+    }
+
+    public function resultDocument(
+        Request $request,
+        Postulacion $postulacion,
+        OneDriveDocumentStorage $documentStorage,
+    ): Response {
+        abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
+        abort_unless($postulacion->documento_resultado_path && $postulacion->documento_resultado_storage_disk, 404);
+
+        return $documentStorage->response(
+            $postulacion->documento_resultado_storage_disk,
+            $postulacion->documento_resultado_path,
+            'resultado-postulacion-'.$postulacion->id.'.pdf',
+            true,
         );
     }
 }

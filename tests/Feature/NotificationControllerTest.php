@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Notifications\NuevaPostulacion;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\DatabaseNotification;
@@ -57,6 +58,40 @@ class NotificationControllerTest extends TestCase
             'id' => $notification->id,
             'read_at' => null,
         ]);
+    }
+
+    public function test_reviewer_notification_views_hide_applicant_details_from_legacy_alerts(): void
+    {
+        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $notification = $this->createNotification(
+            $reviewer,
+            'Nueva postulación',
+            '2026-10-25 09:00:00',
+            [
+                'mensaje' => 'Private Applicant Name (private@example.test) se postuló a Convocatoria Docente.',
+                'postulacion_id' => 28,
+                'url' => route('dictaminador.postulantes.index'),
+            ],
+        );
+        $notification->update(['type' => NuevaPostulacion::class]);
+
+        $this->actingAs($reviewer)
+            ->get(route('notifications.index'))
+            ->assertOk()
+            ->assertSee('Hay una actualización en las postulaciones. Consulta el conteo por convocatoria.')
+            ->assertDontSee('Private Applicant Name')
+            ->assertDontSee('private@example.test');
+
+        $this->get(route('notifications.show', $notification->id))
+            ->assertOk()
+            ->assertSee('Hay una actualización en las postulaciones. Consulta el conteo por convocatoria.')
+            ->assertDontSee('Private Applicant Name')
+            ->assertDontSee('private@example.test');
+
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertDontSee('Private Applicant Name')
+            ->assertDontSee('private@example.test');
     }
 
     public function test_user_cannot_view_another_users_notification_details(): void

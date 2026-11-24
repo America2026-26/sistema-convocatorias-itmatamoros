@@ -31,12 +31,12 @@
                                 <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">{{ $convocatoria->estatus }}</span>
                             </div>
                             <h2 class="text-lg font-bold text-gray-900">{{ $convocatoria->titulo }}</h2>
+                            <x-convocatoria-reviewer-deadline :convocatoria="$convocatoria" />
                             <p class="mt-1 text-sm text-gray-600">{{ $convocatoria->tipo_concurso }} · {{ $convocatoria->categoria_nivel }}</p>
                             <p class="mt-2 text-xs text-gray-500">Vigencia: {{ $convocatoria->fecha_inicio->format('d/m/Y') }} – {{ $convocatoria->fecha_fin->format('d/m/Y') }}</p>
                             <p class="mt-1 text-xs text-gray-500">{{ $convocatoria->postulaciones_count }} postulaciones · {{ $convocatoria->pendientes_count }} pendientes</p>
                         </div>
                         <div class="flex flex-wrap gap-3">
-                            <a href="{{ route('dictaminador.postulantes.index', ['convocatoria' => $convocatoria->id]) }}" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Postulantes</a>
                             @php
                                 $hasNoPostulaciones = ($convocatoria->postulaciones_count ?? $convocatoria->postulaciones()->count()) === 0;
                                 $isExpired = $convocatoria->fecha_fin < now()->toDateString();

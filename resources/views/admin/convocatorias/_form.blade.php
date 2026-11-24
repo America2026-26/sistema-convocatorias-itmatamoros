@@ -6,9 +6,15 @@
     $selectedTeachingPositions = (array) old('detalles.plazas_seleccionadas', $details['plazas_seleccionadas'] ?? []);
     $reservedPlazaCodes = $reservedPlazaCodes ?? [];
     $controlClasses = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900';
+    $isEdit = isset($convocatoria) && $convocatoria?->exists;
+    $defaultStart = $convocatoria?->fecha_inicio?->format('Y-m-d') ?? now()->format('Y-m-d');
+    $defaultEnd = old('fecha_fin', $convocatoria?->fecha_fin?->format('Y-m-d') ?? '');
+    $publicationDate = $convocatoria?->fecha_publicacion?->format('Y-m-d') ?? now()->format('Y-m-d');
+    $globalDeadline = $convocatoria?->reviewerDeadline()
+        ?? ($tipoPersonal === 'Docente' ? now()->startOfDay()->addDays(60) : now()->startOfDay()->addWeekdays(60));
 @endphp
 
-<form action="{{ $action }}" method="POST" data-convocatoria-form class="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+<form action="{{ $action }}" method="POST" data-convocatoria-form data-publication-date="{{ $publicationDate }}" @if(! $isEdit) data-auto-close-end @endif class="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
     @csrf
     @if ($method !== 'POST')
         @method($method)
@@ -54,23 +60,43 @@
         <div>
             <label for="fecha_inicio" class="mb-1 block text-sm font-semibold text-gray-700">Inicio de convocatoria o registro</label>
             <input id="fecha_inicio" type="date" name="fecha_inicio"
-                value="{{ old('fecha_inicio', $convocatoria?->fecha_inicio?->format('Y-m-d') ?? '') }}" required
+                value="{{ old('fecha_inicio', $defaultStart) }}" required
                 class="{{ $controlClasses }}">
         </div>
         <div>
             <label for="fecha_fin" class="mb-1 block text-sm font-semibold text-gray-700">Cierre de convocatoria o registro</label>
             <input id="fecha_fin" type="date" name="fecha_fin"
-                value="{{ old('fecha_fin', $convocatoria?->fecha_fin?->format('Y-m-d') ?? '') }}" required
+                value="{{ old('fecha_fin', $defaultEnd) }}"
+                min="{{ old('fecha_inicio', $defaultStart) }}"
                 class="{{ $controlClasses }}">
+            <p data-convocatoria-closing-guidance class="mt-1 text-xs leading-5 text-gray-600">
+                @if ($tipoPersonal === 'Docente')
+                    En convocatorias docentes, la fecha de cierre no puede ser posterior a 10 días hábiles desde el inicio.
+                @else
+                    En convocatorias no docentes, la fecha de cierre debe ser al menos 10 días hábiles después del inicio.
+                @endif
+            </p>
+            <p data-global-deadline-label class="mt-1 text-xs leading-5 text-gray-600">
+                Límite general para todo el proceso: {{ $globalDeadline->format('d/m/Y') }}
+                (60 {{ $tipoPersonal === 'Docente' ? 'días naturales' : 'días hábiles' }} desde la publicación).
+            </p>
+            <p data-global-deadline-warning role="alert" hidden
+                class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                El cierre previsto rebasa el límite general; el cronograma corre riesgo de vencer antes de concluir.
+            </p>
         </div>
-        <div>
-            <label for="estatus" class="mb-1 block text-sm font-semibold text-gray-700">Estatus</label>
-            <select id="estatus" name="estatus" required class="{{ $controlClasses }}">
-                @foreach (['Activa', 'Borrador', 'Cerrada'] as $status)
-                    <option value="{{ $status }}" @selected(old('estatus', $convocatoria?->estatus ?? 'Activa') === $status)>{{ $status }}</option>
-                @endforeach
-            </select>
-        </div>
+        @if ($isEdit)
+            <div>
+                <label for="estatus" class="mb-1 block text-sm font-semibold text-gray-700">Estatus</label>
+                <select id="estatus" name="estatus" required class="{{ $controlClasses }}">
+                    @foreach (['Activa', 'Borrador', 'Cerrada'] as $status)
+                        <option value="{{ $status }}" @selected(old('estatus', $convocatoria?->estatus ?? 'Activa') === $status)>{{ $status }}</option>
+                    @endforeach
+                </select>
+            </div>
+        @else
+            <input type="hidden" name="estatus" value="Activa">
+        @endif
     </div>
 
     <fieldset data-convocatoria-details data-tipo-personal="Docente" data-tipo-concurso="*"

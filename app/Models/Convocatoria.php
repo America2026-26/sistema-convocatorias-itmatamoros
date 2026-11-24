@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -56,9 +58,19 @@ class Convocatoria extends Model
         return [
             'fecha_inicio' => 'date',
             'fecha_fin' => 'date',
+            'fecha_publicacion' => 'datetime',
             'salario' => 'decimal:2',
             'detalles_especificos' => 'array',
         ];
+    }
+
+    protected static function booted(): void
+    {
+        static::saving(function (Convocatoria $convocatoria): void {
+            if (($convocatoria->estatus ?? 'Activa') !== 'Borrador' && $convocatoria->fecha_publicacion === null) {
+                $convocatoria->fecha_publicacion = now();
+            }
+        });
     }
 
     public function postulaciones(): HasMany
@@ -73,6 +85,65 @@ class Convocatoria extends Model
                 $this->fecha_inicio->copy()->startOfDay(),
                 $this->fecha_fin->copy()->endOfDay(),
             );
+    }
+
+    public function isClosed(): bool
+    {
+        return $this->estatus === 'Cerrada'
+            || $this->fecha_fin->startOfDay()->isBefore(today()->startOfDay());
+    }
+
+    public function reviewerDeadline(): ?Carbon
+    {
+        if ($this->fecha_publicacion === null) {
+            return null;
+        }
+
+        $deadline = $this->fecha_publicacion->copy()->startOfDay();
+
+        return $this->tipo_personal === 'Docente'
+            ? $deadline->addDays(60)
+            : $deadline->addWeekdays(60);
+    }
+
+    public function isVisibleToReviewer(): bool
+    {
+        $deadline = $this->reviewerDeadline();
+
+        return $this->estatus !== 'Borrador'
+            && $deadline !== null
+            && today()->lessThanOrEqualTo($deadline);
+    }
+
+    public function exceedsReviewerDeadline(): bool
+    {
+        $deadline = $this->reviewerDeadline();
+
+        return $deadline !== null && $this->fecha_fin->greaterThan($deadline);
+    }
+
+    public function reviewerDeadlineUnit(): string
+    {
+        return $this->tipo_personal === 'Docente' ? 'días naturales' : 'días hábiles';
+    }
+
+    public function scopeVisibleToReviewer(Builder $query): Builder
+    {
+        $naturalCutoff = today()->subDays(60)->toDateString();
+        $businessCutoff = today()->subWeekdays(60)->toDateString();
+
+        return $query
+            ->whereNotNull('fecha_publicacion')
+            ->where('estatus', '<>', 'Borrador')
+            ->where(function (Builder $query) use ($naturalCutoff, $businessCutoff): void {
+                $query->where(function (Builder $query) use ($naturalCutoff): void {
+                    $query->where('tipo_personal', 'Docente')
+                        ->whereDate('fecha_publicacion', '>=', $naturalCutoff);
+                })->orWhere(function (Builder $query) use ($businessCutoff): void {
+                    $query->where('tipo_personal', 'No docente')
+                        ->whereDate('fecha_publicacion', '>=', $businessCutoff);
+                });
+            });
     }
 
     /**

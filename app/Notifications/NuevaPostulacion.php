@@ -29,9 +29,8 @@ class NuevaPostulacion extends Notification
         return [
             'titulo' => $this->titulo,
             'mensaje' => $this->mensaje
-                ?? $this->postulacion->user->name.' se postuló a '.$this->postulacion->convocatoria->titulo.'.',
-            'url' => route('dictaminador.postulantes.show', $this->postulacion),
-            'postulacion_id' => $this->postulacion->id,
+                ?? 'Se recibió una nueva postulación para '.$this->postulacion->convocatoria->titulo.'. Consulta el conteo de postulantes.',
+            'url' => route('dictaminador.postulantes.index'),
         ];
     }
 }

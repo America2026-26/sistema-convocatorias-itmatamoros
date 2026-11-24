@@ -2,8 +2,8 @@
 
 use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\AuditLogController;
-use App\Http\Controllers\Admin\PostulacionController as AdminPostulacionController;
 use App\Http\Controllers\Admin\ConvocatoriaController as AdminConvocatoriaController;
+use App\Http\Controllers\Admin\PostulacionController as AdminPostulacionController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\CalendarioController;
@@ -11,11 +11,15 @@ use App\Http\Controllers\CalendarioEventoController;
 use App\Http\Controllers\ConvocatoriaPublicController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Dictaminador\ConvocatoriaController as DictaminadorConvocatoriaController;
+use App\Http\Controllers\Dictaminador\InconformidadController as DictaminadorInconformidadController;
 use App\Http\Controllers\Dictaminador\PostulanteController;
+use App\Http\Controllers\Dictaminador\SegundoFiltroController;
 use App\Http\Controllers\ExpedienteController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PostulacionController;
 use App\Http\Controllers\PostulacionDocumentoController;
+use App\Http\Controllers\PostulacionInconformidadController;
+use App\Http\Controllers\PostulacionInconformidadDocumentoController;
 use App\Http\Controllers\ProfileController;
 use App\Models\Convocatoria;
 use App\Models\Postulacion;
@@ -65,7 +69,7 @@ Route::get('/convocatorias', function (Request $request) {
     $convocatorias = Convocatoria::query()
         ->with(['postulaciones' => fn ($query) => $query
             ->where('user_id', $applicantId)
-            ->select('id', 'convocatoria_id')])
+            ->select('id', 'convocatoria_id', 'estatus')])
         ->where('estatus', 'Activa')
         ->whereDate('fecha_inicio', '<=', today())
         ->whereDate('fecha_fin', '>=', today())
@@ -143,12 +147,20 @@ Route::middleware('auth')->group(function () {
             ->name('postulaciones.index');
         Route::get('/mis-postulaciones/{postulacion}', [PostulacionController::class, 'show'])
             ->name('postulaciones.show');
+        Route::post('/mis-postulaciones/{postulacion}/solicitar-devolucion', [PostulacionController::class, 'requestEditing'])
+            ->name('postulaciones.request-editing');
         Route::get('/mis-postulaciones/{postulacion}/editar', [PostulacionController::class, 'edit'])
             ->name('postulaciones.edit');
         Route::patch('/mis-postulaciones/{postulacion}', [PostulacionController::class, 'update'])
             ->name('postulaciones.update');
         Route::get('/mis-postulaciones/{postulacion}/documento', [PostulacionController::class, 'document'])
             ->name('postulaciones.documento');
+        Route::get('/mis-postulaciones/{postulacion}/resultado', [PostulacionController::class, 'resultDocument'])
+            ->name('postulaciones.resultado');
+        Route::post('/mis-postulaciones/{postulacion}/inconformidad', [PostulacionInconformidadController::class, 'store'])
+            ->name('postulaciones.inconformidades.store');
+        Route::get('/mis-postulaciones/{postulacion}/inconformidad/documento', [PostulacionInconformidadDocumentoController::class, 'show'])
+            ->name('postulaciones.inconformidades.documento');
         Route::get('/mis-postulaciones/{postulacion}/documentos/{documento}', [PostulacionDocumentoController::class, 'show'])
             ->name('postulaciones.documento-requerido');
         Route::get('/convocatorias/{convocatoria}/postular', [PostulacionController::class, 'create'])
@@ -160,15 +172,15 @@ Route::middleware('auth')->group(function () {
     Route::prefix('admin')->name('admin.')->middleware('role:'.User::ROLE_ADMIN)->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'show'])->name('dashboard');
         Route::resource('convocatorias', AdminConvocatoriaController::class)
-                ->except('show');
+            ->except('show');
         Route::get('/expedientes', [AdminPostulacionController::class, 'index'])
             ->name('postulaciones.index');
         Route::post('/expedientes/{postulacion}/devolver', [AdminPostulacionController::class, 'returnForEditing'])
             ->name('postulaciones.return-for-editing');
-        Route::get('/expedientes/{postulacion}/documento', [AdminPostulacionController::class, 'document'])
-            ->name('postulaciones.document');
         Route::get('/expedientes/{postulacion}/documentos/{documento}', [PostulacionDocumentoController::class, 'show'])
             ->name('postulaciones.documento-requerido');
+        Route::get('/expedientes/{postulacion}/inconformidad-documento', [PostulacionInconformidadDocumentoController::class, 'show'])
+            ->name('postulaciones.inconformidades.documento');
         Route::resource('users', AdminUserController::class)->except('show');
         Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('audit-logs.index');
     });
@@ -181,15 +193,32 @@ Route::middleware('auth')->group(function () {
                 ->name('convocatorias.index');
             Route::get('/postulantes', [PostulanteController::class, 'index'])
                 ->name('postulantes.index');
+            Route::get('/convocatorias/{convocatoria}/primer-filtro', [PostulanteController::class, 'firstFilter'])
+                ->name('postulantes.first-filter');
             Route::get('/postulantes/{postulacion}', [PostulanteController::class, 'show'])
                 ->name('postulantes.show');
             Route::patch('/postulantes/{postulacion}/dictamen', [PostulanteController::class, 'review'])
                 ->name('postulantes.review');
             Route::get('/postulantes/{postulacion}/documento', [PostulanteController::class, 'document'])
-                ->middleware('role:'.User::ROLE_REVIEWER.','.User::ROLE_ADMIN)
                 ->name('postulantes.document');
             Route::get('/postulantes/{postulacion}/documentos/{documento}', [PostulacionDocumentoController::class, 'show'])
                 ->name('postulantes.required-document');
+            Route::get('/segundo-filtro', [SegundoFiltroController::class, 'index'])
+                ->name('segundo-filtro.index');
+            Route::get('/segundo-filtro/convocatorias/{convocatoria}', [SegundoFiltroController::class, 'show'])
+                ->name('segundo-filtro.show');
+            Route::get('/segundo-filtro/postulaciones/{postulacion}', [SegundoFiltroController::class, 'showPostulacion'])
+                ->name('segundo-filtro.postulacion');
+            Route::patch('/segundo-filtro/postulaciones/{postulacion}', [SegundoFiltroController::class, 'storeResult'])
+                ->name('segundo-filtro.result');
+            Route::get('/inconformidades', [DictaminadorInconformidadController::class, 'index'])
+                ->name('inconformidades.index');
+            Route::get('/inconformidades/{inconformidad}', [DictaminadorInconformidadController::class, 'show'])
+                ->name('inconformidades.show');
+            Route::patch('/inconformidades/{inconformidad}', [DictaminadorInconformidadController::class, 'resolve'])
+                ->name('inconformidades.resolve');
+            Route::get('/inconformidades/postulaciones/{postulacion}/documento', [PostulacionInconformidadDocumentoController::class, 'show'])
+                ->name('inconformidades.documento');
         });
 
     Route::middleware(['auth'])->group(function () {

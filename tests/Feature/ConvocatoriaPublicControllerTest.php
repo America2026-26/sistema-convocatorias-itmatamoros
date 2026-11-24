@@ -212,6 +212,26 @@ class ConvocatoriaPublicControllerTest extends TestCase
             ->assertSee(route('postulaciones.show', $postulacion), false);
     }
 
+    public function test_returned_application_does_not_mark_its_convocatoria_green(): void
+    {
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria(['titulo' => 'Convocatoria devuelta']);
+        $postulacion = Postulacion::query()->create([
+            'convocatoria_id' => $convocatoria->id,
+            'user_id' => $applicant->id,
+            'estatus' => Postulacion::STATUS_RETURNED,
+        ]);
+
+        $this->actingAs($applicant)
+            ->get(route('home'))
+            ->assertOk()
+            ->assertSee('id="convocatoria-'.$convocatoria->id.'"', false)
+            ->assertSee('border-gray-200 bg-white hover:shadow-lg', false)
+            ->assertDontSee('border-emerald-300 bg-emerald-50/70 hover:shadow-lg', false)
+            ->assertSee('Ver postulación')
+            ->assertSee(route('postulaciones.show', $postulacion), false);
+    }
+
     #[DataProvider('publicPresentationVariants')]
     public function test_home_and_detail_show_all_variant_information_and_required_documents(
         string $tipoPersonal,

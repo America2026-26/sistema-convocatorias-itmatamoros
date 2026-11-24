@@ -5,11 +5,14 @@
     'heading' => 'Documentación',
     'emptyMessage' => 'No hay documentos para mostrar.',
     'legacyUrl' => null,
+    'legacyTitle' => 'Expediente PDF',
+    'legacyAriaLabel' => 'Mostrar expediente PDF',
+    'viewerKey' => null,
 ])
 
 @php
-    $viewerId = 'postulacion-pdf-panel-'.$postulacion->getKey();
-    $frameId = 'postulacion-pdf-frame-'.$postulacion->getKey();
+    $viewerId = 'postulacion-pdf-panel-'.($viewerKey ?? $postulacion->getKey());
+    $frameId = 'postulacion-pdf-frame-'.($viewerKey ?? $postulacion->getKey());
 @endphp
 
 <section class="mt-6 border-t border-gray-100 pt-5">
@@ -46,12 +49,12 @@
                                 data-pdf-viewer-toggle
                                 aria-controls="{{ $viewerId }}"
                                 data-pdf-url="{{ $legacyUrl }}"
-                                data-pdf-title="Expediente PDF"
+                                data-pdf-title="{{ $legacyTitle }}"
                                 aria-expanded="false"
-                                aria-label="Mostrar expediente PDF"
+                                aria-label="{{ $legacyAriaLabel }}"
                                 class="flex w-full items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-3 text-left text-sm text-gray-700 transition hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-900"
                             >
-                                <span class="font-medium">Expediente PDF</span>
+                                <span class="font-medium">{{ $legacyTitle }}</span>
                                 <span class="shrink-0 text-xs font-semibold text-rose-900" data-pdf-toggle-label>Ver PDF</span>
                                 <svg data-pdf-toggle-chevron class="size-4 shrink-0 transition-transform" viewBox="0 0 20 20" fill="none" aria-hidden="true">
                                     <path d="m5 7.5 5 5 5-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />

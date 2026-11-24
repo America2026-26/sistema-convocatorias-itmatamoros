@@ -21,11 +21,15 @@ class PostulacionDocumentoController extends Controller
 
         if ($user->role === User::ROLE_USER) {
             abort_unless((int) $postulacion->user_id === (int) $user->getAuthIdentifier(), 404);
-        } elseif (! in_array($user->role, [User::ROLE_REVIEWER, User::ROLE_ADMIN], true)) {
+        } elseif ($user->role !== User::ROLE_REVIEWER) {
             abort(403);
         }
 
         abort_unless((int) $documento->postulacion_id === (int) $postulacion->getKey(), 404);
+        if ($user->role === User::ROLE_REVIEWER) {
+            abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
+            abort_unless($postulacion->convocatoria->isClosed(), 403);
+        }
 
         return $documentStorage->response(
             $documento->storage_disk,

@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Postulacion extends Model
 {
@@ -17,6 +19,10 @@ class Postulacion extends Model
     public const STATUS_REJECTED = 'rechazada';
 
     public const STATUS_RETURNED = 'devuelta';
+
+    public const FINAL_STATUS_APPROVED = 'aprobada';
+
+    public const FINAL_STATUS_NOT_APPROVED = 'no_aprobada';
 
     public const DOCUMENT_STORAGE_DISK_LOCAL = 'local';
 
@@ -39,6 +45,12 @@ class Postulacion extends Model
         'revisado_por',
         'revisado_en',
         'comentarios_revision',
+        'devolucion_solicitada_en',
+        'resultado_final',
+        'documento_resultado_path',
+        'documento_resultado_storage_disk',
+        'resultado_revisado_por',
+        'resultado_revisado_en',
     ];
 
     protected function casts(): array
@@ -46,6 +58,8 @@ class Postulacion extends Model
         return [
             'informacion' => 'array',
             'revisado_en' => 'datetime',
+            'devolucion_solicitada_en' => 'datetime',
+            'resultado_revisado_en' => 'datetime',
         ];
     }
 
@@ -64,8 +78,30 @@ class Postulacion extends Model
         return $this->belongsTo(User::class, 'revisado_por')->withTrashed();
     }
 
+    public function revisorResultadoFinal(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'resultado_revisado_por')->withTrashed();
+    }
+
     public function documentos(): HasMany
     {
         return $this->hasMany(PostulacionDocumento::class);
+    }
+
+    public function inconformidad(): HasOne
+    {
+        return $this->hasOne(Inconformidad::class);
+    }
+
+    public function inconformidadDeadline(): ?Carbon
+    {
+        return $this->resultado_revisado_en?->copy()->startOfDay()->addWeekdays(10)->endOfDay();
+    }
+
+    public function isInconformidadPeriodOpen(): bool
+    {
+        $deadline = $this->inconformidadDeadline();
+
+        return $deadline !== null && now()->lessThanOrEqualTo($deadline);
     }
 }

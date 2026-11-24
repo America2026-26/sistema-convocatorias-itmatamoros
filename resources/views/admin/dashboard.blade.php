@@ -16,7 +16,10 @@
                 <a href="{{ route('admin.users.index') }}" class="rounded-xl bg-white px-4 py-2.5 text-center text-sm font-semibold text-rose-950 transition hover:bg-rose-50">
                     Administrar cuentas
                 </a>
-                <a href="{{ route('admin.audit-logs.index') }}" class="rounded-xl border border-white/40 px-4 py-2.5 text-center text-sm font-semibold text-white transition hover:bg-white/10">
+                <a href="{{ route('admin.convocatorias.index') }}" class="rounded-xl bg-white px-4 py-2.5 text-center text-sm font-semibold text-rose-950 transition hover:bg-rose-50">
+                    Administrar convocatorias
+                </a>
+                <a href="{{ route('admin.audit-logs.index') }}" class="rounded-xl bg-white px-4 py-2.5 text-center text-sm font-semibold text-rose-950 transition hover:bg-rose-50">
                     Historial de cambios
                 </a>
             </nav>
@@ -61,6 +64,11 @@
                     <span class="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">Actividad</span>
                     <h3 class="mt-3 font-bold text-gray-950 group-hover:text-rose-900">Historial de cambios</h3>
                     <p class="mt-1 text-sm leading-6 text-gray-600">Consultar los eventos del sistema, las acciones realizadas y sus responsables.</p>
+                </a>
+                <a href="{{ route('admin.convocatorias.index') }}" class="group rounded-xl border border-gray-200 p-5 transition hover:-translate-y-0.5 hover:border-red-300 hover:shadow-sm">
+                    <span class="inline-flex rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-900">Convocatorias</span>
+                    <h3 class="mt-3 font-bold text-gray-950 group-hover:text-red-900">Administrar convocatorias</h3>
+                    <p class="mt-1 text-sm leading-6 text-gray-600">Crear, editar y gestionar las convocatorias para postulaciones.</p>
                 </a>
             </div>
         </section>

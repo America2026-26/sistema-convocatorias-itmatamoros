@@ -229,6 +229,126 @@ const convocatoriaForm = document.querySelector('[data-convocatoria-form]');
 if (convocatoriaForm) {
     const typeControls = convocatoriaForm.querySelectorAll('[data-convocatoria-type]');
     const detailSections = convocatoriaForm.querySelectorAll('[data-convocatoria-details]');
+    const startDateInput = convocatoriaForm.querySelector('[name="fecha_inicio"]');
+    const endDateInput = convocatoriaForm.querySelector('[name="fecha_fin"]');
+    const personnelTypeInput = convocatoriaForm.querySelector('[name="tipo_personal"]');
+    const closingGuidance = convocatoriaForm.querySelector('[data-convocatoria-closing-guidance]');
+    const generalDeadlineLabel = convocatoriaForm.querySelector('[data-global-deadline-label]');
+    const generalDeadlineWarning = convocatoriaForm.querySelector('[data-global-deadline-warning]');
+    const isAutoClose = convocatoriaForm.hasAttribute('data-auto-close-end');
+    let endDateWasEdited = Boolean(endDateInput?.value);
+
+    const toDateInputValue = (date) => [
+        date.getFullYear(),
+        String(date.getMonth() + 1).padStart(2, '0'),
+        String(date.getDate()).padStart(2, '0'),
+    ].join('-');
+
+    const addWeekdays = (dateValue, weekdays) => {
+        const date = new Date(`${dateValue}T00:00:00`);
+
+        if (Number.isNaN(date.getTime())) {
+            return '';
+        }
+
+        let remainingWeekdays = weekdays;
+
+        while (remainingWeekdays > 0) {
+            date.setDate(date.getDate() + 1);
+
+            if (date.getDay() !== 0 && date.getDay() !== 6) {
+                remainingWeekdays -= 1;
+            }
+        }
+
+        return toDateInputValue(date);
+    };
+
+    const addCalendarDays = (dateValue, days) => {
+        const date = new Date(`${dateValue}T00:00:00`);
+
+        if (Number.isNaN(date.getTime())) {
+            return '';
+        }
+
+        date.setDate(date.getDate() + days);
+
+        return toDateInputValue(date);
+    };
+
+    const formatDate = (dateValue) => {
+        const [year, month, day] = dateValue.split('-').map(Number);
+
+        return new Intl.DateTimeFormat('es-MX', {
+            day: '2-digit',
+            month: '2-digit',
+            year: 'numeric',
+        }).format(new Date(year, month - 1, day));
+    };
+
+    const updateClosingDateRules = () => {
+        if (!startDateInput || !endDateInput) {
+            return;
+        }
+
+        const startDate = startDateInput.value;
+        const personnelType = personnelTypeInput?.value;
+
+        if (!startDate) {
+            endDateInput.removeAttribute('min');
+            endDateInput.removeAttribute('max');
+
+            return;
+        }
+
+        const tenWeekdaysAfterStart = addWeekdays(startDate, 10);
+        endDateInput.min = personnelType === 'No docente' ? tenWeekdaysAfterStart : startDate;
+
+        if (personnelType === 'Docente') {
+            endDateInput.max = tenWeekdaysAfterStart;
+        } else {
+            endDateInput.removeAttribute('max');
+        }
+
+        if (closingGuidance) {
+            closingGuidance.textContent = personnelType === 'Docente'
+                ? 'En convocatorias docentes, la fecha de cierre no puede ser posterior a 10 días hábiles desde el inicio.'
+                : 'En convocatorias no docentes, la fecha de cierre debe ser al menos 10 días hábiles después del inicio.';
+        }
+
+        const publicationDate = convocatoriaForm.dataset.publicationDate || startDate;
+        const generalDeadline = personnelType === 'Docente'
+            ? addCalendarDays(publicationDate, 60)
+            : addWeekdays(publicationDate, 60);
+
+        if (generalDeadlineLabel) {
+            const period = personnelType === 'Docente' ? '60 días naturales' : '60 días hábiles';
+            generalDeadlineLabel.textContent = `Límite general para todo el proceso: ${formatDate(generalDeadline)} (${period} desde la publicación).`;
+        }
+
+        if (generalDeadlineWarning) {
+            generalDeadlineWarning.hidden = !endDateInput.value || endDateInput.value <= generalDeadline;
+        }
+    };
+
+    if (startDateInput && endDateInput) {
+        endDateInput.addEventListener('change', () => {
+            endDateWasEdited = true;
+            updateClosingDateRules();
+        });
+
+        startDateInput.addEventListener('change', () => {
+            if (isAutoClose && startDateInput.value && !endDateWasEdited) {
+                endDateInput.value = addWeekdays(startDateInput.value, 10);
+            }
+
+            updateClosingDateRules();
+        });
+    }
+
+    if (isAutoClose && startDateInput?.value && endDateInput && !endDateWasEdited) {
+        endDateInput.value = addWeekdays(startDateInput.value, 10);
+    }
 
     const updateConvocatoriaDetails = () => {
         const tipoPersonal = convocatoriaForm.querySelector('[name="tipo_personal"]')?.value;
@@ -242,8 +362,182 @@ if (convocatoriaForm) {
         });
     };
 
-    typeControls.forEach((control) => control.addEventListener('change', updateConvocatoriaDetails));
+    typeControls.forEach((control) => control.addEventListener('change', () => {
+        if (isAutoClose && endDateInput && !endDateWasEdited && startDateInput?.value) {
+            endDateInput.value = addWeekdays(startDateInput.value, 10);
+        }
+
+        updateConvocatoriaDetails();
+        updateClosingDateRules();
+    }));
     updateConvocatoriaDetails();
+    updateClosingDateRules();
+}
+
+const deleteModal = document.querySelector('[data-delete-modal]');
+
+if (deleteModal) {
+    const deleteModalPanel = deleteModal.querySelector('[data-delete-modal-panel]');
+    const deleteModalMessage = deleteModal.querySelector('[data-delete-modal-message]');
+    const deleteModalCancel = deleteModal.querySelector('[data-delete-cancel]');
+    const deleteModalConfirm = deleteModal.querySelector('[data-delete-confirm]');
+    let deleteForm = null;
+    let deletePreviousFocus = null;
+
+    const setDeleteModalOpen = (isOpen) => {
+        deleteModal.classList.toggle('hidden', !isOpen);
+        deleteModal.classList.toggle('flex', isOpen);
+        deleteModal.setAttribute('aria-hidden', String(!isOpen));
+        document.body.classList.toggle('overflow-hidden', isOpen);
+
+        if (isOpen) {
+            deletePreviousFocus = document.activeElement;
+            deleteModalCancel?.focus();
+        } else {
+            deletePreviousFocus?.focus();
+        }
+    };
+
+    document.querySelectorAll('[data-delete-open]').forEach((button) => {
+        button.addEventListener('click', () => {
+            deleteForm = button.closest('[data-delete-form]');
+
+            if (!deleteForm) {
+                return;
+            }
+
+            const applicantCount = Number(deleteForm.dataset.postulantesCount ?? 0);
+            const title = deleteForm.dataset.convocatoriaTitle ?? 'esta convocatoria';
+            deleteModalMessage.textContent = applicantCount > 0
+                ? `Esta convocatoria tiene ${applicantCount} postulante(s). ¿Está seguro de eliminar "${title}" y todos sus expedientes?`
+                : `¿Está seguro de eliminar "${title}"?`;
+            setDeleteModalOpen(true);
+        });
+    });
+
+    deleteModalCancel?.addEventListener('click', () => setDeleteModalOpen(false));
+    deleteModalConfirm?.addEventListener('click', () => {
+        if (deleteForm) {
+            deleteForm.submit();
+        }
+    });
+    deleteModal.addEventListener('click', (event) => {
+        if (event.target === deleteModal) {
+            setDeleteModalOpen(false);
+        }
+    });
+    deleteModalPanel?.addEventListener('click', (event) => event.stopPropagation());
+
+    document.addEventListener('keydown', (event) => {
+        if (deleteModal.getAttribute('aria-hidden') !== 'false') {
+            return;
+        }
+
+        if (event.key === 'Escape') {
+            setDeleteModalOpen(false);
+            return;
+        }
+
+        if (event.key !== 'Tab') {
+            return;
+        }
+
+        const focusableElements = deleteModal.querySelectorAll(
+            'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+        );
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+
+        if (event.shiftKey && document.activeElement === firstElement) {
+            event.preventDefault();
+            lastElement?.focus();
+        } else if (!event.shiftKey && document.activeElement === lastElement) {
+            event.preventDefault();
+            firstElement?.focus();
+        }
+    });
+}
+
+const returnModal = document.querySelector('[data-return-modal]');
+
+if (returnModal) {
+    const returnModalPanel = returnModal.querySelector('[data-return-modal-panel]');
+    const returnModalMessage = returnModal.querySelector('[data-return-modal-message]');
+    const returnModalCancel = returnModal.querySelector('[data-return-cancel]');
+    const returnModalConfirm = returnModal.querySelector('[data-return-confirm]');
+    let returnForm = null;
+    let returnPreviousFocus = null;
+
+    const setReturnModalOpen = (isOpen) => {
+        returnModal.classList.toggle('hidden', !isOpen);
+        returnModal.classList.toggle('flex', isOpen);
+        returnModal.setAttribute('aria-hidden', String(!isOpen));
+        document.body.classList.toggle('overflow-hidden', isOpen);
+
+        if (isOpen) {
+            returnPreviousFocus = document.activeElement;
+            returnModalCancel?.focus();
+        } else {
+            returnPreviousFocus?.focus();
+        }
+    };
+
+    document.querySelectorAll('[data-return-open]').forEach((button) => {
+        button.addEventListener('click', () => {
+            returnForm = button.closest('[data-return-form]');
+
+            if (!returnForm) {
+                return;
+            }
+
+            const applicant = returnForm.dataset.returnUser ?? 'el usuario';
+            const convocatoria = returnForm.dataset.returnConvocatoria ?? 'esta convocatoria';
+            returnModalMessage.textContent = `¿Devolver el expediente de ${applicant} para la convocatoria "${convocatoria}"? El usuario recibirá una notificación y podrá corregirlo.`;
+            setReturnModalOpen(true);
+        });
+    });
+
+    returnModalCancel?.addEventListener('click', () => setReturnModalOpen(false));
+    returnModalConfirm?.addEventListener('click', () => {
+        if (returnForm) {
+            returnForm.submit();
+        }
+    });
+    returnModal.addEventListener('click', (event) => {
+        if (event.target === returnModal) {
+            setReturnModalOpen(false);
+        }
+    });
+    returnModalPanel?.addEventListener('click', (event) => event.stopPropagation());
+
+    document.addEventListener('keydown', (event) => {
+        if (returnModal.getAttribute('aria-hidden') !== 'false') {
+            return;
+        }
+
+        if (event.key === 'Escape') {
+            setReturnModalOpen(false);
+            return;
+        }
+
+        if (event.key !== 'Tab') {
+            return;
+        }
+
+        const focusableElements = returnModal.querySelectorAll(
+            'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+        );
+        const firstElement = focusableElements[0];
+        const lastElement = focusableElements[focusableElements.length - 1];
+
+        if (event.shiftKey && document.activeElement === firstElement) {
+            event.preventDefault();
+            lastElement?.focus();
+        } else if (!event.shiftKey && document.activeElement === lastElement) {
+            event.preventDefault();
+            firstElement?.focus();
+        }
+    });
 }
 
 const photoModal = document.querySelector('[data-photo-modal]');
@@ -694,3 +988,186 @@ document.querySelectorAll('[data-pdf-viewer]').forEach((pdfViewer) => {
         }
     });
 });
+
+document.querySelectorAll('[data-application-carousel]').forEach((carousel) => {
+    const slides = Array.from(carousel.querySelectorAll('[data-application-slide]'));
+    const previousButton = carousel.querySelector('[data-application-previous]');
+    const nextButton = carousel.querySelector('[data-application-next]');
+    const counter = carousel.querySelector('[data-application-counter]');
+
+    if (
+        slides.length < 2
+        || !(previousButton instanceof HTMLButtonElement)
+        || !(nextButton instanceof HTMLButtonElement)
+    ) {
+        return;
+    }
+
+    let activeIndex = Math.max(0, slides.findIndex((slide) => !slide.hidden));
+
+    const showSlide = (index) => {
+        activeIndex = (index + slides.length) % slides.length;
+
+        slides.forEach((slide, slideIndex) => {
+            const isActive = slideIndex === activeIndex;
+            slide.hidden = !isActive;
+            slide.setAttribute('aria-hidden', String(!isActive));
+        });
+
+        if (counter) {
+            counter.textContent = `Convocatoria ${activeIndex + 1} de ${slides.length}`;
+        }
+    };
+
+    previousButton.addEventListener('click', () => showSlide(activeIndex - 1));
+    nextButton.addEventListener('click', () => showSlide(activeIndex + 1));
+});
+
+const formValidationErrors = new WeakMap();
+let formValidationErrorId = 0;
+let firstInvalidFieldFocusScheduled = false;
+
+const getFormValidationMessage = (field) => {
+    const { validity } = field;
+
+    if (validity.valueMissing) {
+        return 'Este campo es obligatorio.';
+    }
+
+    if (validity.typeMismatch && field instanceof HTMLInputElement && field.type === 'email') {
+        return 'Ingresa un correo electrónico válido.';
+    }
+
+    if (validity.tooShort) {
+        return `Ingresa al menos ${field.minLength} caracteres.`;
+    }
+
+    if (validity.tooLong) {
+        return `Usa máximo ${field.maxLength} caracteres.`;
+    }
+
+    if (validity.patternMismatch) {
+        return 'Revisa el formato solicitado.';
+    }
+
+    if (validity.rangeUnderflow) {
+        return `El valor mínimo permitido es ${field.min}.`;
+    }
+
+    if (validity.rangeOverflow) {
+        return `El valor máximo permitido es ${field.max}.`;
+    }
+
+    return 'Ingresa un valor válido.';
+};
+
+const clearFormValidationError = (field) => {
+    const validationError = formValidationErrors.get(field);
+
+    if (!validationError) {
+        return;
+    }
+
+    validationError.element.remove();
+    field.removeAttribute('aria-invalid');
+
+    const describedBy = (field.getAttribute('aria-describedby') ?? '')
+        .split(/\s+/)
+        .filter((id) => id && id !== validationError.element.id);
+
+    if (describedBy.length > 0) {
+        field.setAttribute('aria-describedby', describedBy.join(' '));
+    } else {
+        field.removeAttribute('aria-describedby');
+    }
+
+    formValidationErrors.delete(field);
+};
+
+const updateFormValidationError = (field) => {
+    const validationError = formValidationErrors.get(field);
+
+    if (!validationError) {
+        return;
+    }
+
+    if (field.validity.valid) {
+        clearFormValidationError(field);
+
+        return;
+    }
+
+    validationError.message.textContent = getFormValidationMessage(field);
+};
+
+document.addEventListener('invalid', (event) => {
+    const field = event.target;
+
+    if (
+        !(field instanceof HTMLInputElement)
+        && !(field instanceof HTMLSelectElement)
+        && !(field instanceof HTMLTextAreaElement)
+    ) {
+        return;
+    }
+
+    event.preventDefault();
+
+    if (!firstInvalidFieldFocusScheduled) {
+        firstInvalidFieldFocusScheduled = true;
+        field.focus();
+        requestAnimationFrame(() => {
+            firstInvalidFieldFocusScheduled = false;
+        });
+    }
+
+    let validationError = formValidationErrors.get(field);
+
+    if (!validationError) {
+        const element = document.createElement('p');
+        const indicator = document.createElement('span');
+        const message = document.createElement('span');
+        let id = '';
+
+        do {
+            formValidationErrorId += 1;
+            id = `form-validation-error-${formValidationErrorId}`;
+        } while (document.getElementById(id));
+
+        element.id = id;
+        element.className = 'mt-1.5 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-medium text-red-700';
+        indicator.className = 'flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-100 text-xs font-bold text-red-800';
+        indicator.setAttribute('aria-hidden', 'true');
+        indicator.textContent = '!';
+        element.append(indicator, message);
+
+        const fieldContainer = field.parentElement?.classList.contains('relative')
+            ? field.parentElement
+            : field;
+        fieldContainer.insertAdjacentElement('afterend', element);
+
+        const describedBy = (field.getAttribute('aria-describedby') ?? '')
+            .split(/\s+/)
+            .filter(Boolean);
+
+        field.setAttribute('aria-describedby', [...describedBy, id].join(' '));
+        field.setAttribute('aria-invalid', 'true');
+
+        validationError = { element, message };
+        formValidationErrors.set(field, validationError);
+    }
+
+    updateFormValidationError(field);
+}, true);
+
+document.addEventListener('input', (event) => {
+    if (event.target instanceof HTMLElement) {
+        updateFormValidationError(event.target);
+    }
+}, true);
+
+document.addEventListener('change', (event) => {
+    if (event.target instanceof HTMLElement) {
+        updateFormValidationError(event.target);
+    }
+}, true);

@@ -47,12 +47,16 @@ class OneDriveDocumentStorage
         return $itemId;
     }
 
-    public function response(string $disk, string $path, string $filename): Response
-    {
+    public function response(
+        string $disk,
+        string $path,
+        string $filename,
+        bool $download = false,
+    ): Response {
         $headers = [
             'Content-Type' => 'application/pdf',
             'X-Content-Type-Options' => 'nosniff',
-            'Content-Disposition' => 'inline; filename="'.Str::ascii($filename).'"',
+            'Content-Disposition' => ($download ? 'attachment' : 'inline').'; filename="'.Str::ascii($filename).'"',
             'Cache-Control' => 'private, no-store',
         ];
 

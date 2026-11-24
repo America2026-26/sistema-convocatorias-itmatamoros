@@ -14,6 +14,7 @@
                 @if (auth()->user()->isDictaminador())
                     <a href="{{ route('dictaminador.convocatorias.index') }}" class="transition hover:text-white">Convocatorias</a>
                     <a href="{{ route('dictaminador.postulantes.index') }}" class="transition hover:text-white">Postulantes</a>
+                    <a href="{{ route('dictaminador.segundo-filtro.index') }}" class="transition hover:text-white">Segundo filtro</a>
                 @endif
                 @if (auth()->user()->isUser())
                     <a href="{{ route('home') }}#convocatorias"" class="transition hover:text-white">Convocatorias</a>

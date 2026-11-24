@@ -9,7 +9,7 @@
                 <x-back-button href="{{ route('dashboard') }}" label="Volver al panel" />
                 <p class="text-xs font-semibold uppercase tracking-wide text-rose-900">Administración</p>
                 <h1 class="mt-1 text-2xl font-bold text-gray-950">Expedientes de usuarios</h1>
-                <p class="mt-1 text-sm text-gray-600">Consulta los expedientes por usuario y devuélvelos para correcciones antes del dictamen.</p>
+                <p class="mt-1 text-sm text-gray-600">Consulta la información de postulaciones y devuelve expedientes para correcciones antes del dictamen.</p>
             </div>
             <a href="{{ route('admin.dashboard') }}" class="text-sm font-semibold text-rose-900 hover:underline">&larr; Panel de administración</a>
         </header>
@@ -77,33 +77,69 @@
                                     </div>
                                 @endif
 
-                                <div class="mt-4">
-                                    <h4 class="text-sm font-semibold text-gray-800">Documentos enviados</h4>
-                                    @if ($postulacion->documentos->isNotEmpty())
-                                        <ul class="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-100">
-                                            @foreach ($postulacion->documentos as $documento)
-                                                <li class="flex flex-col justify-between gap-2 px-3 py-2.5 sm:flex-row sm:items-center">
-                                                    <span class="text-sm text-gray-700">{{ $documento->nombre }}</span>
-                                                    <a href="{{ route('admin.postulaciones.documento-requerido', [$postulacion, $documento]) }}" target="_blank" rel="noopener noreferrer" class="text-sm font-semibold text-rose-900 hover:underline">Abrir PDF</a>
-                                                </li>
-                                            @endforeach
-                                        </ul>
-                                    @elseif ($postulacion->documento_path)
-                                        <a href="{{ route('admin.postulaciones.document', $postulacion) }}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-flex text-sm font-semibold text-rose-900 hover:underline">Abrir expediente PDF</a>
-                                    @else
-                                        <p class="mt-1 text-sm text-gray-500">No hay documentos registrados.</p>
-                                    @endif
-                                </div>
+                                @if ($postulacion->devolucion_solicitada_en)
+                                    <div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                                        <p class="text-sm font-semibold text-amber-950">Solicitud de corrección pendiente</p>
+                                        <p class="mt-1 text-xs text-amber-900">
+                                            Enviada el {{ $postulacion->devolucion_solicitada_en->format('d/m/Y H:i') }}.
+                                        </p>
+                                    </div>
+                                @endif
 
-                                @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING)
-                                    <form action="{{ route('admin.postulaciones.return-for-editing', $postulacion) }}" method="POST" class="mt-4 border-t border-gray-100 pt-4" onsubmit="return confirm('¿Devolver este expediente al usuario para que pueda corregirlo?')">
+                                @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING && $postulacion->convocatoria->isOpen())
+                                    <form action="{{ route('admin.postulaciones.return-for-editing', $postulacion) }}" method="POST"
+                                        class="mt-4 border-t border-gray-100 pt-4"
+                                        data-return-form
+                                        data-return-user="{{ $user->name }}"
+                                        data-return-convocatoria="{{ $postulacion->convocatoria->titulo }}">
                                         @csrf
-                                        <button type="submit" class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100">
-                                            Devolver documentos para edición
+                                        <button type="button" data-return-open
+                                            class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100">
+                                            {{ $postulacion->devolucion_solicitada_en ? 'Aceptar solicitud y devolver para edición' : 'Devolver expediente para edición' }}
                                         </button>
                                     </form>
+                                @elseif ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING)
+                                    <p class="mt-4 border-t border-gray-100 pt-4 text-sm text-gray-500">La convocatoria ya cerró y no se puede devolver el expediente para correcciones.</p>
                                 @elseif ($postulacion->estatus === \App\Models\Postulacion::STATUS_RETURNED)
                                     <p class="mt-4 border-t border-gray-100 pt-4 text-sm text-violet-800">Esperando las correcciones del usuario.</p>
+                                @endif
+
+                                @if ($postulacion->inconformidad)
+                                    @php($inconformidad = $postulacion->inconformidad)
+                                    <section class="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4">
+                                        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                            <h4 class="font-semibold text-violet-950">Seguimiento de inconformidad</h4>
+                                            <span class="w-fit rounded-full bg-white px-3 py-1 text-xs font-semibold text-violet-900">
+                                                {{ match ($inconformidad->estatus) {
+                                                    \App\Models\Inconformidad::STATUS_PENDING => 'Pendiente de segunda revisión',
+                                                    \App\Models\Inconformidad::STATUS_PROCEDENTE => 'Procedente',
+                                                    \App\Models\Inconformidad::STATUS_NO_PROCEDENTE => 'No procedente',
+                                                    default => ucfirst($inconformidad->estatus),
+                                                } }}
+                                            </span>
+                                        </div>
+                                        <p class="mt-2 whitespace-pre-line text-sm text-violet-950">{{ $inconformidad->motivo }}</p>
+                                        @if ($inconformidad->comentarios_resolucion)
+                                            <p class="mt-3 rounded-lg bg-white/70 p-3 text-sm text-violet-950">
+                                                <span class="font-semibold">Resolución:</span>
+                                                {{ $inconformidad->comentarios_resolucion }}
+                                            </p>
+                                        @endif
+                                        <x-postulacion-pdf-viewer
+                                            :postulacion="$postulacion"
+                                            :documents="collect()"
+                                            document-route="admin.postulaciones.documento-requerido"
+                                            :legacy-url="route('admin.postulaciones.inconformidades.documento', $postulacion)"
+                                            legacy-title="PDF de inconformidad"
+                                            legacy-aria-label="Mostrar PDF de inconformidad"
+                                            :viewer-key="'admin-inconformidad-'.$inconformidad->id"
+                                            heading="Documento presentado"
+                                        />
+                                        <a href="{{ route('admin.postulaciones.inconformidades.documento', ['postulacion' => $postulacion, 'download' => 1]) }}"
+                                            class="mt-3 inline-flex rounded-lg border border-violet-300 bg-white px-4 py-2 text-sm font-semibold text-violet-950 transition hover:bg-violet-100">
+                                            Descargar PDF de inconformidad
+                                        </a>
+                                    </section>
                                 @endif
                             </article>
                         @endforeach
@@ -115,5 +151,38 @@
         </div>
 
         <div>{{ $users->links() }}</div>
+
+        <div data-return-modal
+            class="fixed inset-0 z-[70] hidden items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
+            role="dialog" aria-modal="true" aria-labelledby="return-expediente-title"
+            aria-describedby="return-expediente-message" aria-hidden="true">
+            <div data-return-modal-panel
+                class="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-5 shadow-2xl sm:p-6">
+                <div class="flex items-start gap-4">
+                    <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+                        <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2" />
+                        </svg>
+                    </div>
+                    <div>
+                        <h2 id="return-expediente-title" class="text-lg font-bold text-gray-900">Devolver expediente para edición</h2>
+                        <p id="return-expediente-message" data-return-modal-message class="mt-2 text-sm leading-6 text-gray-600">
+                            El usuario recibirá una notificación y podrá corregir su expediente.
+                        </p>
+                    </div>
+                </div>
+                <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+                    <button type="button" data-return-cancel
+                        class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-rose-700">
+                        Cancelar
+                    </button>
+                    <button type="button" data-return-confirm
+                        class="rounded-lg bg-amber-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-800 focus:outline-none focus:ring-2 focus:ring-amber-700 focus:ring-offset-2">
+                        Sí, devolver expediente
+                    </button>
+                </div>
+            </div>
+        </div>
     </section>
 @endsection

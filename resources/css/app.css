@@ -118,6 +118,245 @@ html[data-theme='dark'] .bg-amber-100.text-amber-900 {
     color: #f0d797;
 }
 
+/* Keep the dark palette scoped to page content so the navbar and footer retain their colors. */
+html[data-theme='dark'] main.app-content {
+    --color-white: #252d39;
+    --color-gray-50: #1b222d;
+    --color-gray-100: #252e3b;
+    --color-gray-200: #344052;
+    --color-gray-300: #465468;
+    --color-gray-400: #718096;
+    --color-gray-500: #9aa7ba;
+    --color-gray-600: #b2bdcc;
+    --color-gray-700: #cbd4df;
+    --color-gray-800: #e0e6ee;
+    --color-gray-900: #edf1f6;
+    --color-gray-950: #f7f9fc;
+    --color-amber-50: #352d20;
+    --color-amber-100: #433823;
+    --color-amber-200: #58492e;
+    --color-amber-300: #6b5938;
+    --color-amber-500: #806327;
+    --color-amber-600: #72531d;
+    --color-amber-700: #634819;
+    --color-amber-800: #503a18;
+    --color-amber-900: #403015;
+    --color-amber-950: #30250f;
+    --color-emerald-50: #1d342e;
+    --color-emerald-100: #27473c;
+    --color-emerald-200: #345b4d;
+    --color-emerald-300: #41705d;
+    --color-emerald-700: #1d5b44;
+    --color-emerald-800: #184a38;
+    --color-emerald-900: #153a2f;
+    --color-indigo-50: #20283a;
+    --color-indigo-100: #29354b;
+    --color-indigo-300: #3b4e6d;
+    --color-indigo-400: #3b4e6d;
+    --color-indigo-500: #364e74;
+    --color-indigo-600: #2d4265;
+    --color-indigo-700: #273954;
+    --color-indigo-800: #1f2e46;
+    --color-red-50: #3a2529;
+    --color-red-100: #48282e;
+    --color-red-200: #5e343a;
+    --color-red-500: #833239;
+    --color-red-600: #722a32;
+    --color-red-700: #60232b;
+    --color-red-800: #4f1d24;
+    --color-red-900: #40181e;
+    --color-rose-50: #2a2028;
+    --color-rose-100: #382630;
+    --color-rose-200: #4b3440;
+    --color-rose-300: #5f4051;
+    --color-rose-600: #782742;
+    --color-rose-700: #672239;
+    --color-rose-800: #551c30;
+    --color-rose-900: #451627;
+    --color-rose-950: #32111e;
+    --color-sky-50: #1d313b;
+    --color-sky-200: #2d505f;
+    --color-sky-800: #234656;
+    --color-sky-900: #193845;
+    --color-sky-950: #142d38;
+    --color-slate-50: #1b2532;
+    --color-slate-100: #252f3d;
+    --color-slate-200: #354153;
+    --color-slate-300: #45546a;
+    --color-slate-500: #9aa8b8;
+    --color-slate-600: #465468;
+    --color-slate-700: #344052;
+    --color-slate-800: #202a38;
+    --color-slate-900: #151d29;
+    --color-slate-950: #0e1621;
+    --color-violet-50: #2b2339;
+    --color-violet-100: #392c4b;
+    --color-violet-200: #4a385e;
+    --color-violet-300: #5b4672;
+    --color-violet-700: #4d3668;
+}
+
+html[data-theme='dark'] main.app-content .bg-white {
+    background-color: #252d39;
+}
+
+html[data-theme='dark'] main.app-content .bg-gray-950\/50 {
+    background-color: rgb(2 6 23 / 0.72);
+}
+
+html[data-theme='dark'] main.app-content .text-amber-500,
+html[data-theme='dark'] main.app-content .text-amber-600 {
+    color: #e8c778;
+}
+
+html[data-theme='dark'] main.app-content .text-amber-800 {
+    color: #f0d797;
+}
+
+html[data-theme='dark'] main.app-content .text-amber-900 {
+    color: #f3dfa9;
+}
+
+html[data-theme='dark'] main.app-content .text-amber-950 {
+    color: #faeecb;
+}
+
+html[data-theme='dark'] main.app-content .text-emerald-800 {
+    color: #9ad9c0;
+}
+
+html[data-theme='dark'] main.app-content .text-emerald-900 {
+    color: #b0e1ce;
+}
+
+html[data-theme='dark'] main.app-content .text-emerald-950 {
+    color: #c7efdd;
+}
+
+html[data-theme='dark'] main.app-content .text-indigo-500 {
+    color: #a9c1ef;
+}
+
+html[data-theme='dark'] main.app-content .text-indigo-600 {
+    color: #b5cafa;
+}
+
+html[data-theme='dark'] main.app-content .text-indigo-700 {
+    color: #c8d9f4;
+}
+
+html[data-theme='dark'] main.app-content .text-indigo-800 {
+    color: #dbe8ff;
+}
+
+html[data-theme='dark'] main.app-content .text-red-700 {
+    color: #f2a0a4;
+}
+
+html[data-theme='dark'] main.app-content .text-red-800 {
+    color: #f4b6b9;
+}
+
+html[data-theme='dark'] main.app-content .text-red-900 {
+    color: #ffd6d8;
+}
+
+html[data-theme='dark'] main.app-content .text-rose-100,
+html[data-theme='dark'] main.app-content .text-rose-200 {
+    color: #f2c6d5;
+}
+
+html[data-theme='dark'] main.app-content .text-rose-700 {
+    color: #e6a8bc;
+}
+
+html[data-theme='dark'] main.app-content .text-rose-800 {
+    color: #edbac9;
+}
+
+html[data-theme='dark'] main.app-content .text-rose-900 {
+    color: #f4cad7;
+}
+
+html[data-theme='dark'] main.app-content .text-rose-950 {
+    color: #fde7ed;
+}
+
+html[data-theme='dark'] main.app-content .text-sky-800 {
+    color: #9acfe7;
+}
+
+html[data-theme='dark'] main.app-content .text-sky-900 {
+    color: #b6e0f0;
+}
+
+html[data-theme='dark'] main.app-content .text-sky-950 {
+    color: #d8eff8;
+}
+
+html[data-theme='dark'] main.app-content .text-slate-500 {
+    color: #a4b2c4;
+}
+
+html[data-theme='dark'] main.app-content .text-slate-700 {
+    color: #cbd4df;
+}
+
+html[data-theme='dark'] main.app-content .text-slate-800 {
+    color: #e0e6ee;
+}
+
+html[data-theme='dark'] main.app-content .text-violet-800 {
+    color: #cbb8ef;
+}
+
+html[data-theme='dark'] main.app-content .text-violet-900 {
+    color: #dccdf4;
+}
+
+html[data-theme='dark'] main.app-content .text-violet-950 {
+    color: #efe5ff;
+}
+
+html[data-theme='dark'] main.app-content .bg-amber-50\/60 .text-gray-950 {
+    color: #f6efdb;
+}
+
+html[data-theme='dark'] main.app-content .ring-amber-200 {
+    --tw-ring-color: #b58b3a;
+}
+
+html[data-theme='dark'] main.app-content .ring-amber-500,
+html[data-theme='dark'] main.app-content .ring-amber-700 {
+    --tw-ring-color: #e8c778;
+}
+
+html[data-theme='dark'] main.app-content .ring-emerald-200,
+html[data-theme='dark'] main.app-content .ring-emerald-500 {
+    --tw-ring-color: #63bd9a;
+}
+
+html[data-theme='dark'] main.app-content .ring-indigo-300,
+html[data-theme='dark'] main.app-content .ring-indigo-400 {
+    --tw-ring-color: #9bb7e5;
+}
+
+html[data-theme='dark'] main.app-content .ring-red-700 {
+    --tw-ring-color: #f2a0a4;
+}
+
+html[data-theme='dark'] main.app-content .ring-rose-200,
+html[data-theme='dark'] main.app-content .ring-rose-700,
+html[data-theme='dark'] main.app-content .ring-rose-800,
+html[data-theme='dark'] main.app-content .ring-rose-900 {
+    --tw-ring-color: #e3a2b8;
+}
+
+html[data-theme='dark'] main.app-content .ring-violet-200,
+html[data-theme='dark'] main.app-content .ring-violet-700 {
+    --tw-ring-color: #bca3e6;
+}
+
 body {
     min-height: 100vh;
     background-color: #f5f5f5;
@@ -149,4 +388,9 @@ body::before {
 
     pointer-events: none;
     z-index: -1;
+}
+
+.app-content :is(input, select, textarea)[aria-invalid='true'] {
+    border-color: var(--color-red-600);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-red-600) 20%, transparent);
 }

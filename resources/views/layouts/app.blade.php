@@ -18,7 +18,7 @@
 <body class="min-h-screen flex flex-col bg-gray-50 text-gray-800 font-sans antialiased">
     @include('components.navbar.navbar')
 
-    <main class="flex-1">
+    <main class="app-content flex-1">
         @yield('content')
     </main>
 

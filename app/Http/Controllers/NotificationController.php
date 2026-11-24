@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
+use App\Notifications\ReviewerNotificationPrivacy;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -29,7 +31,11 @@ class NotificationController extends Controller
             ->orderByDesc('id')
             ->paginate(20)
             ->withQueryString();
-        $notifications->getCollection()->each(function ($notification): void {
+        /** @var User $user */
+        $user = $request->user();
+        $notifications->getCollection()->each(function ($notification) use ($user): void {
+            ReviewerNotificationPrivacy::redactFor($user, $notification);
+
             if (! $notification->read_at) {
                 $notification->markAsRead();
             }
@@ -48,6 +54,9 @@ class NotificationController extends Controller
     {
         $notification = $request->user()->notifications()->findOrFail($notificationId);
         $notification->markAsRead();
+        /** @var User $user */
+        $user = $request->user();
+        ReviewerNotificationPrivacy::redactFor($user, $notification);
 
         return view('notifications.show', compact('notification'));
     }

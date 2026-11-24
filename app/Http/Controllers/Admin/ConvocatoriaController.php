@@ -5,6 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Convocatoria;
+use App\Models\User;
+use App\Services\OneDriveDocumentStorage;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +23,7 @@ class ConvocatoriaController extends Controller
             'convocatorias' => Convocatoria::query()
                 ->withCount([
                     'postulaciones',
-                    'postulaciones as pendientes_count' => fn($query) => $query
+                    'postulaciones as pendientes_count' => fn ($query) => $query
                         ->where('estatus', 'pendiente'),
                 ])
                 ->orderByDesc('created_at')
@@ -98,44 +101,109 @@ class ConvocatoriaController extends Controller
             ->with('status', 'La convocatoria fue actualizada.');
     }
 
-    public function destroy(Request $request, Convocatoria $convocatoria): RedirectResponse
-    {
-        DB::transaction(function () use ($request, $convocatoria): void {
+    public function destroy(
+        Request $request,
+        Convocatoria $convocatoria,
+        OneDriveDocumentStorage $documentStorage,
+    ): RedirectResponse {
+        DB::transaction(function () use ($request, $convocatoria, $documentStorage): void {
             $convocatoria = Convocatoria::query()->lockForUpdate()->findOrFail($convocatoria->id);
+            $postulaciones = $convocatoria->postulaciones()
+                ->with(['documentos', 'inconformidad'])
+                ->get();
+            $postulantesCount = $postulaciones->count();
+            $deletedFiles = [];
 
-            // if ($convocatoria->postulaciones()->exists()) {
-            //     throw ValidationException::withMessages([
-            //         'convocatoria' => 'No es posible eliminar una convocatoria con postulaciones; puedes cerrarla en su lugar.',
-            //     ]);
-            // }
+            foreach ($postulaciones as $postulacion) {
+                foreach ($postulacion->documentos as $documento) {
+                    $this->deletePostulationFile(
+                        $documentStorage,
+                        $deletedFiles,
+                        $documento->storage_disk,
+                        $documento->path,
+                    );
+                }
 
-            $hasPostulaciones = $convocatoria->postulaciones()->exists();
-            $isExpired = $convocatoria->fecha_fin < now ()-> toDateString();
-            $canDelete = !$hasPostulaciones && $isExpired;
+                if ($postulacion->documento_path) {
+                    $this->deletePostulationFile(
+                        $documentStorage,
+                        $deletedFiles,
+                        $postulacion->documento_storage_disk,
+                        $postulacion->documento_path,
+                    );
+                }
 
-            if (!$canDelete) {
-                throw ValidationException::withMessages([
-                    'convocatoria' => 'No es posible eliminar una convocatoria con postulaciones o que aún no haya expirado.',
-                ]);
-            }
+                if ($postulacion->documento_resultado_path) {
+                    $this->deletePostulationFile(
+                        $documentStorage,
+                        $deletedFiles,
+                        $postulacion->documento_resultado_storage_disk,
+                        $postulacion->documento_resultado_path,
+                    );
+                }
 
-            if ($hasPostulaciones){
-                $convocatoria->postulaciones()->delete();
-                // throw ValidationException::withMessages([
-                //     'convocatoria' => 'No es posible eliminar una convocatoria con postulaciones.',
-                // ]);
+                if ($postulacion->inconformidad) {
+                    foreach ([
+                        [
+                            'disk' => $postulacion->inconformidad->documento_storage_disk,
+                            'path' => $postulacion->inconformidad->documento_path,
+                        ],
+                        [
+                            'disk' => $postulacion->inconformidad->documento_resultado_original_storage_disk,
+                            'path' => $postulacion->inconformidad->documento_resultado_original_path,
+                        ],
+                        [
+                            'disk' => $postulacion->inconformidad->documento_resolucion_storage_disk,
+                            'path' => $postulacion->inconformidad->documento_resolucion_path,
+                        ],
+                    ] as $file) {
+                        if ($file['path']) {
+                            $this->deletePostulationFile(
+                                $documentStorage,
+                                $deletedFiles,
+                                $file['disk'],
+                                $file['path'],
+                            );
+                        }
+                    }
+                }
             }
 
             AuditLog::record('convocatoria.deleted', $request->user(), null, [
                 'convocatoria_id' => $convocatoria->id,
+                'postulantes_eliminados' => $postulantesCount,
                 'deleted' => $this->auditableAttributes($convocatoria),
             ]);
 
+            $convocatoria->postulaciones()->delete();
             $convocatoria->delete();
         });
 
         return redirect()->route('admin.convocatorias.index')
             ->with('status', 'La convocatoria fue eliminada.');
+    }
+
+    /**
+     * @param  array<string, true>  $deletedFiles
+     */
+    private function deletePostulationFile(
+        OneDriveDocumentStorage $documentStorage,
+        array &$deletedFiles,
+        ?string $disk,
+        string $path,
+    ): void {
+        if (! $disk) {
+            return;
+        }
+
+        $key = $disk.'|'.$path;
+
+        if (isset($deletedFiles[$key])) {
+            return;
+        }
+
+        $documentStorage->delete($disk, $path);
+        $deletedFiles[$key] = true;
     }
 
     /**
@@ -153,7 +221,7 @@ class ConvocatoriaController extends Controller
             $this->reservedTeachingPlazaCodes($convocatoria),
         );
         $allowedDetails = array_unique(array_map(
-            static fn(string $attribute): string => explode('.', $attribute)[0],
+            static fn (string $attribute): string => explode('.', $attribute)[0],
             array_keys($detailRules),
         ));
 
@@ -161,12 +229,15 @@ class ConvocatoriaController extends Controller
             [
                 'titulo' => ['required', 'string', 'max:255'],
                 'fecha_inicio' => ['required', 'date'],
-                'fecha_fin' => ['required', 'date', 'after_or_equal:fecha_inicio'],
-                'estatus' => ['required', Rule::in(['Activa', 'Borrador', 'Cerrada'])],
+                'fecha_fin' => ['nullable', 'date', 'after_or_equal:fecha_inicio'],
+                'estatus' => [
+                    $convocatoria === null ? 'sometimes' : 'required',
+                    Rule::in(['Activa', 'Borrador', 'Cerrada']),
+                ],
                 'requisitos_especificos' => ['nullable', 'string', 'max:10000'],
-                'detalles' => ['required', 'array:' . implode(',', $allowedDetails)],
+                'detalles' => ['required', 'array:'.implode(',', $allowedDetails)],
                 ...array_combine(
-                    array_map(static fn(string $attribute): string => 'detalles.' . $attribute, array_keys($detailRules)),
+                    array_map(static fn (string $attribute): string => 'detalles.'.$attribute, array_keys($detailRules)),
                     array_values($detailRules),
                 ),
             ],
@@ -176,9 +247,36 @@ class ConvocatoriaController extends Controller
         );
         $details = $data['detalles'];
         unset($data['detalles']);
+        if (! isset($data['estatus'])) {
+            $data['estatus'] = 'Activa';
+        }
+        $fechaInicio = Carbon::parse($data['fecha_inicio'])->startOfDay();
+        $minimumBusinessDayClosingDate = $fechaInicio->copy()->addWeekdays(10);
+        $fechaFin = isset($data['fecha_fin'])
+            ? Carbon::parse($data['fecha_fin'])
+            : $minimumBusinessDayClosingDate->copy();
+
+        if (
+            $classification['tipo_personal'] === 'Docente'
+            && $fechaFin->greaterThan($minimumBusinessDayClosingDate)
+        ) {
+            throw ValidationException::withMessages([
+                'fecha_fin' => 'La fecha de cierre de una convocatoria docente no puede ser posterior al '.$minimumBusinessDayClosingDate->format('d/m/Y').' (10 días hábiles después del inicio).',
+            ]);
+        }
+
+        if (
+            $classification['tipo_personal'] === 'No docente'
+            && $fechaFin->lessThan($minimumBusinessDayClosingDate)
+        ) {
+            throw ValidationException::withMessages([
+                'fecha_fin' => 'La fecha de cierre de una convocatoria no docente debe ser a partir del '.$minimumBusinessDayClosingDate->format('d/m/Y').' (10 días hábiles después del inicio).',
+            ]);
+        }
 
         return [
             ...$data,
+            'fecha_fin' => $fechaFin->toDateString(),
             ...$classification,
             'categoria_nivel' => match ([$classification['tipo_personal'], $classification['tipo_concurso']]) {
                 ['Docente', 'Abierta'], ['No docente', 'Abierta'] => $details['categoria_nivel'],
@@ -271,7 +369,7 @@ class ConvocatoriaController extends Controller
             ->whereDate('fecha_fin', '>=', today())
             ->when(
                 $excludingConvocatoria !== null,
-                fn($query) => $query->where('id', '<>', $excludingConvocatoria->getKey()),
+                fn ($query) => $query->where('id', '<>', $excludingConvocatoria->getKey()),
             )
             ->get(['detalles_especificos'])
             ->flatMap(static function (Convocatoria $convocatoria): array {
@@ -279,7 +377,7 @@ class ConvocatoriaController extends Controller
 
                 return \is_array($selectedPlazaCodes) ? $selectedPlazaCodes : [];
             })
-            ->filter(static fn(mixed $code): bool => \is_string($code)
+            ->filter(static fn (mixed $code): bool => \is_string($code)
                 && \array_key_exists($code, Convocatoria::TEACHING_POSITIONS))
             ->unique()
             ->values()
@@ -289,10 +387,10 @@ class ConvocatoriaController extends Controller
     private function occupiedTeachingPlazaCodes(): array
     {
         // Ajusta 'Plaza', 'estatus' y 'ocupada' según los nombres reales en tu BD
-        return \App\Models\User::query()
+        return User::query()
             ->where('plaza_jornada', '!=', null)
             ->pluck('plaza_jornada') // o el campo que contenga la clave de la plaza (ej. 'E3817')
-            ->filter(static fn(mixed $code): bool => \is_string($code) && \array_key_exists($code, Convocatoria::TEACHING_POSITIONS))
+            ->filter(static fn (mixed $code): bool => \is_string($code) && \array_key_exists($code, Convocatoria::TEACHING_POSITIONS))
             ->unique()
             ->values()
             ->all();

@@ -64,10 +64,11 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
             @foreach($convocatorias as $convocatoria)
                 @php($postulacionEnviada = $convocatoria->postulaciones->first())
+                @php($postulacionConColor = $postulacionEnviada && $postulacionEnviada->estatus !== \App\Models\Postulacion::STATUS_RETURNED)
                 <div id="convocatoria-{{ $convocatoria->id }}" @class([
                     'flex flex-col justify-between overflow-hidden rounded-xl border shadow-md transition duration-200',
-                    'border-emerald-300 bg-emerald-50/70 hover:shadow-lg' => $postulacionEnviada,
-                    'border-gray-200 bg-white hover:shadow-lg' => ! $postulacionEnviada,
+                    'border-emerald-300 bg-emerald-50/70 hover:shadow-lg' => $postulacionConColor,
+                    'border-gray-200 bg-white hover:shadow-lg' => ! $postulacionConColor,
                     'animate-convocatoria-highlight' => $highlightedPlaza !== null,
                 ])>
                     <!-- Cabecera de la tarjeta -->
@@ -92,16 +93,16 @@
                     <!-- Botón de acción en Guinda -->
                     <div @class([
                         'flex items-center justify-between border-t px-6 py-3',
-                        'border-emerald-200 bg-emerald-100/70' => $postulacionEnviada,
-                        'border-gray-100 bg-gray-50' => ! $postulacionEnviada,
+                        'border-emerald-200 bg-emerald-100/70' => $postulacionConColor,
+                        'border-gray-100 bg-gray-50' => ! $postulacionConColor,
                     ])>
                         <a href="{{ route('convocatorias.show', $convocatoria) }}"
                             class="text-xs font-semibold text-rose-900 hover:text-rose-700">Ver bases completas &rarr;</a>
                         <a href="{{ $postulacionEnviada ? route('postulaciones.show', $postulacionEnviada) : route('convocatorias.show', $convocatoria) }}"
                             @class([
                                 'rounded-lg px-4 py-2 text-xs font-medium text-white shadow transition',
-                                'bg-emerald-700 hover:bg-emerald-800' => $postulacionEnviada,
-                                'bg-rose-900 hover:bg-rose-800' => ! $postulacionEnviada,
+                                'bg-emerald-700 hover:bg-emerald-800' => $postulacionConColor,
+                                'bg-rose-900 hover:bg-rose-800' => ! $postulacionConColor,
                             ])>
                             {{ $postulacionEnviada ? 'Ver postulación' : 'Ver convocatoria' }}
                         </a>

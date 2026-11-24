@@ -38,55 +38,28 @@
                 <p class="mt-3 text-3xl font-bold text-sky-950">{{ number_format($postulantesCount) }}</p>
                 <p class="mt-1 text-xs text-sky-800">Con al menos una postulación</p>
             </article>
-            <article class="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm">
-                <p class="text-sm font-medium text-amber-950">Postulaciones pendientes</p>
-                <p class="mt-3 text-3xl font-bold text-amber-950">{{ number_format($pendingCount) }}</p>
-                <p class="mt-1 text-xs text-amber-900">Expedientes por revisar</p>
-            </article>
+            <a href="{{ route('dictaminador.postulantes.index') }}"
+                class="rounded-2xl border border-amber-200 bg-white p-5 shadow-sm transition hover:border-amber-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-700 focus-visible:ring-offset-2">
+                <p class="text-sm font-medium text-amber-900">Pendientes en el primer filtro</p>
+                <p class="mt-3 text-3xl font-bold text-amber-950">{{ number_format($primerFiltroPendientesCount) }}</p>
+                <p class="mt-1 text-xs text-amber-800">Revisar postulaciones disponibles</p>
+            </a>
+            <a href="{{ route('dictaminador.segundo-filtro.index') }}"
+                class="rounded-2xl border border-violet-200 bg-white p-5 shadow-sm transition hover:border-violet-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-700 focus-visible:ring-offset-2">
+                <p class="text-sm font-medium text-violet-900">Pendientes en el segundo filtro</p>
+                <p class="mt-3 text-3xl font-bold text-violet-950">{{ number_format($segundoFiltroPendientesCount) }}</p>
+                <p class="mt-1 text-xs text-violet-800">Revisar resultados pendientes</p>
+            </a>
+            <a href="{{ route('dictaminador.inconformidades.index') }}"
+                class="rounded-2xl border border-violet-200 bg-white p-5 shadow-sm transition hover:border-violet-300 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-700 focus-visible:ring-offset-2">
+                <p class="text-sm font-medium text-violet-900">Inconformidades pendientes</p>
+                <p class="mt-3 text-3xl font-bold text-violet-950">{{ number_format($inconformidadesPendientesCount) }}</p>
+                <p class="mt-1 text-xs text-violet-800">Dar seguimiento a segundas revisiones</p>
+            </a>
         </div>
 
-        <div class="grid gap-6 lg:grid-cols-5">
-            <section class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6 lg:col-span-3" aria-labelledby="pending-applications-heading">
-                <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                        <h2 id="pending-applications-heading" class="text-lg font-bold text-gray-950">Postulaciones pendientes</h2>
-                        <p class="mt-1 text-sm text-gray-600">Expedientes recientes que requieren dictamen.</p>
-                    </div>
-                    <a href="{{ route('dictaminador.postulantes.index') }}" class="text-sm font-semibold text-rose-900 hover:text-rose-700 hover:underline">
-                        Ver todos los postulantes
-                    </a>
-                </div>
-
-                <div class="divide-y divide-gray-100">
-                    @forelse ($postulacionesPendientes as $postulacion)
-                        <article class="flex flex-col gap-4 py-4 sm:flex-row sm:items-center sm:justify-between">
-                            <div class="min-w-0">
-                                <div class="flex flex-wrap items-center gap-2">
-                                    <h3 class="font-semibold text-gray-950">{{ $postulacion->user?->name ?? 'Usuario no disponible' }}</h3>
-                                    <span class="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">Pendiente</span>
-                                </div>
-                                <p class="mt-1 break-all text-sm text-gray-600">{{ $postulacion->user?->email ?? 'Correo no disponible' }}</p>
-                                <p class="mt-1 text-sm text-gray-700">
-                                    {{ $postulacion->convocatoria?->titulo ?? 'Convocatoria no disponible' }}
-                                    <span class="text-gray-400">·</span>
-                                    {{ $postulacion->convocatoria?->tipo_personal ?? 'Tipo no disponible' }}
-                                </p>
-                                <p class="mt-1 text-xs text-gray-500">Recibida el {{ $postulacion->created_at->format('d/m/Y') }}</p>
-                            </div>
-                            <a href="{{ route('dictaminador.postulantes.show', $postulacion) }}" class="shrink-0 rounded-lg border border-rose-200 px-3 py-2 text-center text-sm font-semibold text-rose-900 transition hover:bg-rose-50">
-                                Revisar expediente
-                            </a>
-                        </article>
-                    @empty
-                        <div class="rounded-xl bg-gray-50 px-4 py-8 text-center">
-                            <p class="font-semibold text-gray-800">Todo al día</p>
-                            <p class="mt-1 text-sm text-gray-600">No hay postulaciones pendientes de revisión.</p>
-                        </div>
-                    @endforelse
-                </div>
-            </section>
-
-            <section class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6 lg:col-span-2" aria-labelledby="expiring-convocatorias-heading">
+        <div class="grid gap-6 lg:grid-cols-1">
+            <section class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="expiring-convocatorias-heading">
                 <div class="flex items-start justify-between gap-3">
                     <div>
                         <h2 id="expiring-convocatorias-heading" class="text-lg font-bold text-gray-950">Convocatorias a punto de vencer</h2>
@@ -105,6 +78,7 @@
                                 <span class="text-xs font-semibold text-amber-900">Vence {{ $convocatoria->fecha_fin->format('d/m/Y') }}</span>
                             </div>
                             <h3 class="mt-2 font-semibold leading-5 text-gray-950">{{ $convocatoria->titulo }}</h3>
+                            <x-convocatoria-reviewer-deadline :convocatoria="$convocatoria" />
                             <p class="mt-1 text-sm text-gray-700">{{ $convocatoria->postulaciones_count }} postulaciones recibidas</p>
                         </article>
                     @empty
@@ -115,6 +89,63 @@
                 </div>
             </section>
         </div>
+
+        <section class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="reviewer-evaluation-history-heading">
+            <div>
+                <h2 id="reviewer-evaluation-history-heading" class="text-lg font-bold text-gray-950">Historial de evaluaciones</h2>
+                <p class="mt-1 text-sm text-gray-600">Consulta las convocatorias que has evaluado y sus resultados por etapa.</p>
+            </div>
+
+            <div class="space-y-3">
+                @forelse ($reviewerEvaluationHistory as $convocatoria)
+                    <details class="overflow-hidden rounded-xl border border-gray-200">
+                        <summary class="flex cursor-pointer flex-col gap-2 px-4 py-3 transition hover:bg-gray-50 sm:flex-row sm:items-center sm:justify-between">
+                            <span class="font-semibold text-gray-900">{{ $convocatoria->titulo }}</span>
+                            <span class="text-sm text-gray-600">
+                                {{ number_format($convocatoria->postulantes_count) }} postulantes
+                            </span>
+                        </summary>
+                        <dl class="grid gap-3 border-t border-gray-100 bg-gray-50 px-4 py-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                            <div>
+                                <dt class="font-medium text-gray-600">Expedientes evaluados por ti</dt>
+                                <dd class="mt-1 font-semibold text-gray-900">{{ number_format($convocatoria->evaluados_count) }}</dd>
+                            </div>
+                            <div>
+                                <dt class="font-medium text-gray-600">Primer filtro aprobados</dt>
+                                <dd class="mt-1 font-semibold text-gray-900">{{ number_format($convocatoria->primer_filtro_aprobados_count) }}</dd>
+                            </div>
+                            <div>
+                                <dt class="font-medium text-gray-600">Primer filtro no aprobados</dt>
+                                <dd class="mt-1 font-semibold text-gray-900">{{ number_format($convocatoria->primer_filtro_no_aprobados_count) }}</dd>
+                            </div>
+                            <div>
+                                <dt class="font-medium text-gray-600">Segundo filtro aprobados</dt>
+                                <dd class="mt-1 font-semibold text-gray-900">{{ number_format($convocatoria->segundo_filtro_aprobados_count) }}</dd>
+                            </div>
+                            <div>
+                                <dt class="font-medium text-gray-600">Segundo filtro no aprobados</dt>
+                                <dd class="mt-1 font-semibold text-gray-900">{{ number_format($convocatoria->segundo_filtro_no_aprobados_count) }}</dd>
+                            </div>
+                            <div>
+                                <dt class="font-medium text-gray-600">Inconformidades resueltas por ti</dt>
+                                <dd class="mt-1 font-semibold text-gray-900">{{ number_format($convocatoria->inconformidades_resueltas_count) }}</dd>
+                            </div>
+                            <div class="sm:col-span-2 lg:col-span-3">
+                                <dt class="font-medium text-gray-600">Límite general del proceso</dt>
+                                <dd class="mt-1 font-semibold text-gray-900">
+                                    {{ $convocatoria->reviewerDeadline()->format('d/m/Y') }}
+                                    (60 {{ $convocatoria->reviewerDeadlineUnit() }} desde la publicación)
+                                </dd>
+                            </div>
+                        </dl>
+                    </details>
+                @empty
+                    <p class="rounded-xl bg-gray-50 px-4 py-6 text-center text-sm text-gray-600">
+                        Todavía no tienes convocatorias evaluadas.
+                    </p>
+                @endforelse
+            </div>
+        </section>
 
         <!-- <section class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6" aria-labelledby="recent-convocatorias-heading">
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

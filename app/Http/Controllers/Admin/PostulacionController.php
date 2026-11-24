@@ -4,16 +4,15 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\Convocatoria;
 use App\Models\Postulacion;
 use App\Models\User;
 use App\Notifications\PostulacionActualizada;
-use App\Services\OneDriveDocumentStorage;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\Response;
 
 class PostulacionController extends Controller
 {
@@ -25,7 +24,10 @@ class PostulacionController extends Controller
                 ->whereHas('postulaciones')
                 ->with([
                     'postulaciones' => fn ($query) => $query
-                        ->with(['convocatoria:id,titulo', 'documentos'])
+                        ->with([
+                            'convocatoria:id,titulo,fecha_inicio,fecha_fin,estatus',
+                            'inconformidad',
+                        ])
                         ->latest(),
                 ])
                 ->orderBy('name')
@@ -37,7 +39,10 @@ class PostulacionController extends Controller
     {
         $actor = $request->user();
 
-        $postulacion = DB::transaction(function () use ($actor, $postulacion): Postulacion {
+        DB::transaction(function () use ($actor, $postulacion): void {
+            $convocatoria = Convocatoria::query()
+                ->lockForUpdate()
+                ->findOrFail($postulacion->convocatoria_id);
             $postulacion = Postulacion::query()
                 ->lockForUpdate()
                 ->findOrFail($postulacion->id);
@@ -45,6 +50,12 @@ class PostulacionController extends Controller
             if ($postulacion->estatus !== Postulacion::STATUS_PENDING) {
                 throw ValidationException::withMessages([
                     'postulacion' => 'Solo se pueden devolver expedientes pendientes de dictamen.',
+                ]);
+            }
+
+            if (! $convocatoria->isOpen()) {
+                throw ValidationException::withMessages([
+                    'convocatoria' => 'Solo se pueden devolver expedientes antes del cierre de la convocatoria.',
                 ]);
             }
 
@@ -56,6 +67,7 @@ class PostulacionController extends Controller
                 'revisado_por' => $actor->id,
                 'revisado_en' => now(),
                 'comentarios_revision' => 'El administrador devolvió el expediente para que puedas corregirlo.',
+                'devolucion_solicitada_en' => null,
             ]);
 
             AuditLog::record('postulacion.returned_for_editing', $actor, $applicant, [
@@ -68,25 +80,9 @@ class PostulacionController extends Controller
                 'El administrador devolvió tu expediente para que puedas corregir tus documentos o información.',
             ));
 
-            return $postulacion;
         });
 
         return redirect()->route('admin.postulaciones.index')
             ->with('status', 'El expediente fue devuelto al usuario para su edición.');
-    }
-
-    public function document(
-        Request $request,
-        Postulacion $postulacion,
-        OneDriveDocumentStorage $documentStorage,
-    ): Response {
-        abort_unless($request->user()->role === User::ROLE_ADMIN, 403);
-        abort_unless($postulacion->documento_path, 404);
-
-        return $documentStorage->response(
-            $postulacion->documento_storage_disk,
-            $postulacion->documento_path,
-            'expediente-'.$postulacion->id.'.pdf',
-        );
     }
 }

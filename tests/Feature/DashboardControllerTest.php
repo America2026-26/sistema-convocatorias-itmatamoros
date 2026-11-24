@@ -6,9 +6,9 @@ use App\Models\Convocatoria;
 use App\Models\Postulacion;
 use App\Models\User;
 use App\Notifications\PostulacionActualizada;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -41,12 +41,14 @@ class DashboardControllerTest extends TestCase
             ])
             ->assertSee($convocatoria->titulo)
             ->assertSee('Pendiente')
-            ->assertSee('Ver expediente enviado')
+            ->assertSee('Ver expediente')
+            ->assertSee('Convocatoria 1 de 1')
+            ->assertDontSee('data-application-next', false)
             ->assertSee(route('postulaciones.show', $postulacion))
             ->assertViewHas('unreadNotificationsCount', 1)
             ->assertViewHas(
                 'postulaciones',
-                fn (LengthAwarePaginator $postulaciones): bool => $postulaciones->total() === 1,
+                fn (Collection $postulaciones): bool => $postulaciones->count() === 1,
             );
     }
 
@@ -174,7 +176,7 @@ class DashboardControllerTest extends TestCase
             ->get(route('dashboard'))
             ->assertOk()
             ->assertSee('Tu postulación fue enviada.')
-            ->assertSee('Ver expediente enviado')
+            ->assertSee('Ver expediente')
             ->assertSee(route('postulaciones.show', $postulacion), false);
 
         $expedienteResponse = $this->get(route('postulaciones.show', $postulacion));

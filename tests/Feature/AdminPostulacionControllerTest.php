@@ -31,12 +31,60 @@ class AdminPostulacionControllerTest extends TestCase
             ->assertSee('<details', false)
             ->assertSee($applicant->name)
             ->assertSee($convocatoria->titulo)
-            ->assertSee('Devolver documentos para edición')
-            ->assertSee(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]), false);
+            ->assertSee('Devolver expediente para edición')
+            ->assertSee('data-return-modal', false)
+            ->assertSee('data-return-open', false)
+            ->assertSee('aria-modal="true"', false)
+            ->assertDontSee('return confirm(', false)
+            ->assertDontSee($documento->nombre)
+            ->assertDontSee(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]), false);
 
         $this->get(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]))
+            ->assertForbidden();
+        $this->get('/admin/expedientes/'.$postulacion->id.'/documento')
+            ->assertNotFound();
+
+        $this->actingAs($applicant)
+            ->get(route('postulaciones.show', $postulacion))
+            ->assertOk()
+            ->assertSee('Solicitar corrección')
+            ->assertSee(route('postulaciones.request-editing', $postulacion), false);
+
+        $this->post(route('postulaciones.request-editing', $postulacion))
+            ->assertRedirect(route('postulaciones.show', $postulacion))
+            ->assertSessionHas('status');
+
+        $this->get(route('postulaciones.show', $postulacion))
+            ->assertOk()
+            ->assertSee('Tu solicitud para corregir el expediente fue enviada')
+            ->assertDontSee('Solicitar corrección');
+
+        $this->get(route('postulaciones.documento-requerido', [$postulacion, $documento]))
             ->assertOk()
             ->assertHeader('content-type', 'application/pdf');
+
+        $postulacion->refresh();
+        $this->assertNotNull($postulacion->devolucion_solicitada_en);
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $admin->id,
+            'type' => 'App\\Notifications\\SolicitudDevolucionPostulacion',
+        ]);
+        $adminNotification = $admin->notifications()->firstOrFail();
+        $this->assertSame(route('admin.postulaciones.index'), $adminNotification->data['url']);
+
+        $this->actingAs($applicant)
+            ->from(route('postulaciones.show', $postulacion))
+            ->followingRedirects()
+            ->post(route('postulaciones.request-editing', $postulacion))
+            ->assertOk()
+            ->assertSee('Ya enviaste una solicitud de corrección para este expediente.')
+            ->assertSee('role="alert"', false);
+        $this->assertDatabaseCount('notifications', 1);
+
+        $this->actingAs($admin)
+            ->get(route('admin.postulaciones.index'))
+            ->assertSee('Solicitud de corrección pendiente')
+            ->assertSee('Aceptar solicitud y devolver para edición');
 
         $this->post(route('admin.postulaciones.return-for-editing', $postulacion))
             ->assertRedirect(route('admin.postulaciones.index'))
@@ -45,10 +93,16 @@ class AdminPostulacionControllerTest extends TestCase
         $postulacion->refresh();
         $this->assertSame(Postulacion::STATUS_RETURNED, $postulacion->estatus);
         $this->assertSame($admin->id, $postulacion->revisado_por);
+        $this->assertNull($postulacion->devolucion_solicitada_en);
         $this->assertDatabaseHas('notifications', [
             'notifiable_id' => $applicant->id,
             'type' => 'App\\Notifications\\PostulacionActualizada',
         ]);
+        $applicantNotification = $applicant->notifications()->firstOrFail();
+        $this->assertSame(
+            'El administrador devolvió tu expediente para que puedas corregir tus documentos o información.',
+            $applicantNotification->data['mensaje'],
+        );
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'postulacion.returned_for_editing',
             'actor_id' => $admin->id,
@@ -65,6 +119,7 @@ class AdminPostulacionControllerTest extends TestCase
             ->assertSee('Editar expediente')
             ->assertSee(route('postulaciones.edit', $postulacion), false);
 
+        $convocatoria->update(['estatus' => 'Cerrada']);
         $this->actingAs($reviewer)
             ->get(route('dictaminador.postulantes.show', $postulacion))
             ->assertOk()
@@ -76,7 +131,7 @@ class AdminPostulacionControllerTest extends TestCase
     public function test_only_admin_can_list_and_return_applications(): void
     {
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
-        $convocatoria = $this->createConvocatoria();
+        $convocatoria = $this->createConvocatoria(['estatus' => 'Cerrada']);
         $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
 
         $this->get(route('admin.postulaciones.index'))->assertRedirect(route('login'));
@@ -92,7 +147,7 @@ class AdminPostulacionControllerTest extends TestCase
     {
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
-        $convocatoria = $this->createConvocatoria();
+        $convocatoria = $this->createConvocatoria(['estatus' => 'Cerrada']);
         $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_APPROVED);
 
         $this->actingAs($admin)
@@ -103,6 +158,92 @@ class AdminPostulacionControllerTest extends TestCase
 
         $this->assertSame(Postulacion::STATUS_APPROVED, $postulacion->refresh()->estatus);
         $this->assertDatabaseMissing('audit_logs', ['event' => 'postulacion.returned_for_editing']);
+    }
+
+    public function test_applicant_cannot_request_edits_for_another_users_application(): void
+    {
+        $owner = User::factory()->create(['role' => User::ROLE_USER]);
+        $otherApplicant = User::factory()->create(['role' => User::ROLE_USER]);
+        User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($owner, $convocatoria, Postulacion::STATUS_PENDING);
+
+        $this->actingAs($otherApplicant)
+            ->post(route('postulaciones.request-editing', $postulacion))
+            ->assertNotFound();
+
+        $this->assertNull($postulacion->refresh()->devolucion_solicitada_en);
+        $this->assertDatabaseCount('notifications', 0);
+    }
+
+    public function test_applicant_cannot_request_edits_after_the_convocatoria_closes(): void
+    {
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $convocatoria = $this->createConvocatoria([
+            'estatus' => 'Cerrada',
+            'fecha_fin' => today()->toDateString(),
+        ]);
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+
+        $this->actingAs($applicant)
+            ->from(route('postulaciones.show', $postulacion))
+            ->followingRedirects()
+            ->post(route('postulaciones.request-editing', $postulacion))
+            ->assertOk()
+            ->assertSee('Solo puedes solicitar correcciones antes del cierre de la convocatoria.')
+            ->assertSee('role="alert"', false);
+
+        $this->assertNull($postulacion->refresh()->devolucion_solicitada_en);
+        $this->assertDatabaseCount('notifications', 0);
+    }
+
+    public function test_applicant_can_add_a_required_document_missing_from_a_returned_expedient(): void
+    {
+        Storage::fake('local');
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_RETURNED);
+        $document = UploadedFile::fake()->createWithContent(
+            'curriculum.pdf',
+            "%PDF-1.4\nContenido de prueba\n%%EOF",
+        );
+
+        $this->actingAs($applicant)
+            ->patch(route('postulaciones.update', $postulacion), [
+                'documentos' => [
+                    'cv_documentado' => $document,
+                ],
+            ])
+            ->assertRedirect(route('postulaciones.show', $postulacion))
+            ->assertSessionHas('status');
+
+        $savedDocument = $postulacion->documentos()->where('clave', 'cv_documentado')->firstOrFail();
+        $this->assertSame('Currículum Vitae documentado en PDF', $savedDocument->nombre);
+        Storage::disk('local')->assertExists($savedDocument->path);
+    }
+
+    public function test_admin_cannot_return_pending_application_after_the_convocatoria_closes(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria([
+            'estatus' => 'Cerrada',
+            'fecha_fin' => today()->toDateString(),
+        ]);
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+
+        $this->actingAs($admin)
+            ->from(route('admin.postulaciones.index'))
+            ->post(route('admin.postulaciones.return-for-editing', $postulacion))
+            ->assertRedirect(route('admin.postulaciones.index'))
+            ->assertSessionHasErrors('convocatoria');
+
+        $this->assertSame(Postulacion::STATUS_PENDING, $postulacion->refresh()->estatus);
+        $this->assertDatabaseMissing('notifications', [
+            'notifiable_id' => $applicant->id,
+            'type' => 'App\\Notifications\\PostulacionActualizada',
+        ]);
     }
 
     public function test_applicant_cannot_edit_an_expedient_until_an_admin_returns_it(): void
@@ -129,7 +270,7 @@ class AdminPostulacionControllerTest extends TestCase
     {
         $owner = User::factory()->create(['role' => User::ROLE_USER]);
         $otherApplicant = User::factory()->create(['role' => User::ROLE_USER]);
-        $convocatoria = $this->createConvocatoria();
+        $convocatoria = $this->createConvocatoria(['estatus' => 'Cerrada']);
         $postulacion = $this->createPostulacion($owner, $convocatoria, Postulacion::STATUS_RETURNED);
 
         $this->actingAs($otherApplicant)
@@ -198,11 +339,12 @@ class AdminPostulacionControllerTest extends TestCase
             }
         }
 
+        $convocatoria->update(['estatus' => 'Cerrada']);
         $this->actingAs($reviewer)
             ->get(route('dictaminador.postulantes.show', $postulacion))
             ->assertOk()
             ->assertSee('Aprobar')
-            ->assertSee('Rechazar');
+            ->assertSee('No aprobar en primer filtro');
 
         $this->actingAs($applicant)
             ->get(route('postulaciones.show', $postulacion))
@@ -255,7 +397,10 @@ class AdminPostulacionControllerTest extends TestCase
         Storage::disk('local')->assertExists($documentPaths['cv_documentado']);
     }
 
-    private function createConvocatoria(): Convocatoria
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function createConvocatoria(array $overrides = []): Convocatoria
     {
         return Convocatoria::query()->create([
             'titulo' => 'Convocatoria de prueba',
@@ -269,6 +414,7 @@ class AdminPostulacionControllerTest extends TestCase
             'fecha_fin' => today()->addMonth()->toDateString(),
             'estatus' => 'Activa',
             'requisitos_especificos' => 'Requisitos de prueba.',
+            ...$overrides,
         ]);
     }
 
