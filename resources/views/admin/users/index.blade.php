@@ -36,7 +36,50 @@
             </div>
         @endif
 
-        <div class="overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm">
+        <div class="space-y-3 lg:hidden">
+            @forelse ($users as $user)
+                <article class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                            <h2 class="break-words font-semibold text-gray-900">{{ $user->name }}</h2>
+                            <p class="mt-1 break-all text-sm text-gray-600">{{ $user->email }}</p>
+                        </div>
+                        <span class="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">
+                            {{ ucfirst($user->role) }}
+                        </span>
+                    </div>
+
+                    <dl class="mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+                        <div>
+                            <dt class="text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de perfil</dt>
+                            <dd class="mt-1 break-words text-gray-800">{{ $user->tipo_usuario ?? '—' }}</dd>
+                        </div>
+                    </dl>
+
+                    <div class="mt-4 flex flex-col gap-2 border-t border-gray-100 pt-3 sm:flex-row">
+                        <a href="{{ route('admin.users.edit', $user) }}"
+                            class="inline-flex justify-center rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-700 transition hover:bg-gray-50 sm:flex-1">
+                            Editar
+                        </a>
+                        <form action="{{ route('admin.users.destroy', $user) }}" method="POST"
+                            onsubmit="return confirm('¿Eliminar la cuenta de {{ $user->name }}?')" class="sm:flex-1">
+                            @csrf
+                            @method('DELETE')
+                            <button type="submit"
+                                class="w-full rounded-lg border border-red-200 px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50">
+                                Eliminar
+                            </button>
+                        </form>
+                    </div>
+                </article>
+            @empty
+                <p class="rounded-xl border border-gray-200 bg-white p-8 text-center text-sm text-gray-500">
+                    Todavía no hay cuentas registradas.
+                </p>
+            @endforelse
+        </div>
+
+        <div class="hidden overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm lg:block">
             <table class="w-full min-w-[760px] text-left text-sm">
                 <thead class="bg-gray-50 text-xs uppercase tracking-wide text-gray-600">
                     <tr>

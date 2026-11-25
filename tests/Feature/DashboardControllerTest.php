@@ -52,7 +52,7 @@ class DashboardControllerTest extends TestCase
             );
     }
 
-    public function test_applicant_dashboard_prioritizes_own_occupied_and_available_plazas(): void
+    public function test_applicant_dashboard_groups_teaching_plazas_and_shows_only_three_statuses(): void
     {
         $applicant = User::factory()->create([
             'role' => User::ROLE_USER,
@@ -71,26 +71,87 @@ class DashboardControllerTest extends TestCase
             'plaza_jornada' => 'E3815',
         ]);
 
-        $this->createConvocatoria('Docente', ['E3617', 'E3815']);
+        $this->createConvocatoria('Docente', ['E3617']);
+        $this->createConvocatoria('Docente', ['E3815']);
 
         $response = $this->actingAs($applicant)->get(route('dashboard'));
 
         $response->assertOk()
+            ->assertSeeInOrder([
+                'Nivel 17',
+                'E3617',
+                'E3717',
+                'E3817',
+                'Nivel 15',
+                'E3615',
+                'E3715',
+                'E3815',
+            ])
             ->assertSee('data-plaza-code="E3817"', false)
-            ->assertSee('data-plaza-status="own"', false)
-            ->assertSee('aria-label="Plaza E3817: Tu plaza"', false)
+            ->assertSee('data-plaza-status="occupied"', false)
+            ->assertSee('aria-label="Plaza E3817: Ocupada"', false)
             ->assertSee('data-plaza-code="E3815"', false)
             ->assertSee('data-plaza-status="occupied"', false)
             ->assertSee('aria-label="Plaza E3815: Ocupada"', false)
             ->assertSee('data-plaza-code="E3617"', false)
-            ->assertSee('data-plaza-status="available"', false)
-            ->assertSee('aria-label="Plaza E3617: Disponible en convocatoria"', false)
+            ->assertSee('data-plaza-status="offered"', false)
+            ->assertSee('aria-label="Plaza E3617: Ofertada en convocatoria vigente"', false)
             ->assertSee('data-plaza-code="E3607"', false)
             ->assertSee('data-plaza-status="none"', false)
-            ->assertSee('bg-violet-100', false)
-            ->assertSee('bg-rose-100', false)
+            ->assertSee('aria-label="Plaza E3607: Sin oferta vigente"', false)
+            ->assertDontSee('data-plaza-status="own"', false)
+            ->assertDontSee('data-plaza-status="upcoming"', false)
+            ->assertDontSee('data-plaza-status="available"', false)
             ->assertSee('bg-emerald-100', false)
-            ->assertSee('Disponible en convocatoria');
+            ->assertSee('bg-slate-200', false)
+            ->assertSee('Significado de los colores')
+            ->assertSee('Verde: ofertada en convocatoria vigente')
+            ->assertSee('Gris: plaza ocupada')
+            ->assertSee('Neutro: sin ocupante ni oferta vigente');
+    }
+
+    public function test_only_currently_active_convocatorias_mark_a_plaza_as_offered(): void
+    {
+        $this->travelTo('2026-11-25 12:00:00');
+        $applicant = User::factory()->create([
+            'role' => User::ROLE_USER,
+            'tipo_usuario' => 'aspirante_docente',
+        ]);
+
+        $this->createConvocatoria('Docente', ['E3617']);
+
+        $futureConvocatoria = $this->createConvocatoria('Docente', ['E3717']);
+        $futureConvocatoria->update([
+            'fecha_inicio' => today()->addDay()->toDateString(),
+        ]);
+
+        $expiredConvocatoria = $this->createConvocatoria('Docente', ['E3817']);
+        $expiredConvocatoria->update([
+            'fecha_inicio' => today()->subMonth()->toDateString(),
+            'fecha_fin' => today()->subDay()->toDateString(),
+        ]);
+
+        $closedConvocatoria = $this->createConvocatoria('Docente', ['E3615']);
+        $closedConvocatoria->update(['estatus' => 'Cerrada']);
+
+        $response = $this->actingAs($applicant)->get(route('dashboard'));
+
+        $response->assertOk()
+            ->assertSee('data-plaza-code="E3617"', false)
+            ->assertSee('data-plaza-status="offered"', false)
+            ->assertSee('data-plaza-code="E3717"', false)
+            ->assertSee('data-plaza-code="E3817"', false)
+            ->assertSee('data-plaza-code="E3615"', false)
+            ->assertSee('Significado de los colores');
+
+        foreach (['E3717', 'E3817', 'E3615'] as $code) {
+            $response->assertSee('aria-label="Plaza '.$code.': Sin oferta vigente"', false);
+        }
+
+        $this->assertSame(
+            count(Convocatoria::TEACHING_POSITIONS),
+            preg_match_all('/data-plaza-status="(?:offered|occupied|none)"/', (string) $response->getContent()),
+        );
     }
 
     public function test_applicant_can_view_their_returned_expedient_when_sql_server_returns_the_foreign_key_as_a_string(): void
@@ -126,7 +187,7 @@ class DashboardControllerTest extends TestCase
             ->assertHeader('content-type', 'application/pdf');
     }
 
-    public function test_teacher_postulation_marks_the_owners_plaza_as_upcoming_until_rejected(): void
+    public function test_teacher_postulation_does_not_change_live_plaza_statuses(): void
     {
         Storage::fake('local');
 
@@ -211,21 +272,23 @@ class DashboardControllerTest extends TestCase
                 ->get(route('dashboard'))
                 ->assertOk()
                 ->assertSee('data-plaza-code="E3817"', false)
-                ->assertSee('data-plaza-status="upcoming"', false)
-                ->assertSee('aria-label="Plaza E3817: Próxima disponibilidad"', false)
-                ->assertSee(route('home', ['plaza' => 'E3817']).'#convocatorias', false)
+                ->assertSee('data-plaza-status="occupied"', false)
+                ->assertSee('aria-label="Plaza E3817: Ocupada"', false)
+                ->assertDontSee(route('home', ['plaza' => 'E3817']).'#convocatorias', false)
                 ->assertSee('data-plaza-code="E3815"', false)
                 ->assertSee('data-plaza-status="occupied"', false)
                 ->assertDontSee(route('home', ['plaza' => 'E3815']).'#convocatorias', false)
                 ->assertSee('data-plaza-code="E3617"', false)
-                ->assertSee('data-plaza-status="available"', false);
+                ->assertSee('data-plaza-status="offered"', false)
+                ->assertSee(route('home', ['plaza' => 'E3617']).'#convocatorias', false)
+                ->assertDontSee('data-plaza-status="upcoming"', false);
         }
 
         $postulacion->update(['estatus' => Postulacion::STATUS_APPROVED]);
 
         $this->actingAs($otherApplicant)
             ->get(route('dashboard'))
-            ->assertSee('data-plaza-status="upcoming"', false);
+            ->assertSee('aria-label="Plaza E3817: Ocupada"', false);
 
         $postulacion->update(['estatus' => Postulacion::STATUS_REJECTED]);
 

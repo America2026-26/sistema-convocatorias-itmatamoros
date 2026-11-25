@@ -87,7 +87,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertDatabaseCount('convocatorias', 0);
     }
 
-    public function test_reviewer_visibility_period_uses_publication_date_and_personnel_day_count(): void
+    public function test_reviewer_visibility_period_uses_sixty_natural_days_from_publication(): void
     {
         $this->travelTo('2026-12-01 12:00:00');
         $convocatoria = $this->createConvocatoria(['estatus' => 'Borrador']);
@@ -115,13 +115,13 @@ class DictaminadorWorkspaceTest extends TestCase
         $noDocente->update(['estatus' => 'Activa']);
         $noDocente->refresh();
 
-        $this->assertSame('2027-02-23', $noDocente->reviewerDeadline()->toDateString());
-        $this->assertSame('días hábiles', $noDocente->reviewerDeadlineUnit());
+        $this->assertSame('2027-01-30', $noDocente->reviewerDeadline()->toDateString());
+        $this->assertSame('días naturales', $noDocente->reviewerDeadlineUnit());
 
-        $this->travelTo('2027-02-23 12:00:00');
+        $this->travelTo('2027-01-30 12:00:00');
         $this->assertTrue(Convocatoria::visibleToReviewer()->whereKey($noDocente->id)->exists());
 
-        $this->travelTo('2027-02-24 00:00:00');
+        $this->travelTo('2027-01-31 00:00:00');
         $this->assertFalse(Convocatoria::visibleToReviewer()->whereKey($noDocente->id)->exists());
     }
 
@@ -198,66 +198,68 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertSame('Cerrada', $convocatoria->refresh()->estatus);
     }
 
-    public function test_reviewer_can_create_update_and_delete_convocatorias_without_applicants(): void
+    public function test_admin_can_create_update_and_delete_convocatorias_without_applicants(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
-        $this->actingAs($reviewer);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $this->actingAs($admin);
 
-        $this->post(route('dictaminador.convocatorias.store'), $this->convocatoriaData())
-            ->assertRedirect(route('dictaminador.convocatorias.index'));
+        $this->post(route('admin.convocatorias.store'), $this->convocatoriaData())
+            ->assertRedirect(route('admin.convocatorias.index'));
 
         $convocatoria = Convocatoria::query()->firstOrFail();
-        $this->assertSame($reviewer->id, $convocatoria->created_by);
+        $this->assertSame($admin->id, $convocatoria->created_by);
         $this->assertSame('Abierta', $convocatoria->tipo_concurso);
         $this->assertSame('Docente', $convocatoria->tipo_personal);
         $this->assertSame($this->convocatoriaData()['detalles'], $convocatoria->detalles_especificos);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'convocatoria.created',
-            'actor_id' => $reviewer->id,
+            'actor_id' => $admin->id,
         ]);
 
-        $editResponse = $this->get(route('dictaminador.convocatorias.edit', $convocatoria))
+        $editResponse = $this->get(route('admin.convocatorias.edit', $convocatoria))
             ->assertOk()
-            ->assertSee('Bases para concurso docente abierto');
+            ->assertSee('Bases para concurso docente abierto')
+            ->assertSee('Una convocatoria corresponde a un solo perfil de puesto y sus condiciones.')
+            ->assertSee('Indica cuántas vacantes comparten este mismo perfil y condiciones.');
         $this->assertSame(
             1,
             preg_match(
-                '/<input type="checkbox" name="detalles\[plazas_seleccionadas\]\[\]" value="E3617"\s+checked\b/',
+                '/<input type="radio" name="detalles\[plazas_seleccionadas\]\[\]" value="E3617"\s+checked\b/',
                 (string) $editResponse->getContent(),
             ),
         );
 
-        $this->put(route('dictaminador.convocatorias.update', $convocatoria), [
+        $this->put(route('admin.convocatorias.update', $convocatoria), [
             ...$this->convocatoriaData(),
             'titulo' => 'Convocatoria actualizada',
             'detalles' => [
                 ...$this->convocatoriaData()['detalles'],
                 'perfil_academico' => 'Doctorado en Matemáticas.',
             ],
-        ])->assertRedirect(route('dictaminador.convocatorias.index'));
+        ])->assertRedirect(route('admin.convocatorias.index'));
         $this->assertSame('Convocatoria actualizada', $convocatoria->refresh()->titulo);
         $this->assertSame('Doctorado en Matemáticas.', $convocatoria->detalles_especificos['perfil_academico']);
-        $this->assertSame(['E3617', 'E3817'], $convocatoria->detalles_especificos['plazas_seleccionadas']);
+        $this->assertSame(['E3617'], $convocatoria->detalles_especificos['plazas_seleccionadas']);
 
-        $this->delete(route('dictaminador.convocatorias.destroy', $convocatoria))
-            ->assertRedirect(route('dictaminador.convocatorias.index'));
+        $this->delete(route('admin.convocatorias.destroy', $convocatoria))
+            ->assertRedirect(route('admin.convocatorias.index'));
         $this->assertDatabaseMissing('convocatorias', ['id' => $convocatoria->id]);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'convocatoria.updated',
-            'actor_id' => $reviewer->id,
+            'actor_id' => $admin->id,
         ]);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'convocatoria.deleted',
-            'actor_id' => $reviewer->id,
+            'actor_id' => $admin->id,
         ]);
     }
 
     public function test_convocatoria_form_and_validation_use_fixed_personnel_and_contest_options(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
-        $this->actingAs($reviewer)
-            ->get(route('dictaminador.convocatorias.create'))
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create'))
             ->assertOk()
             ->assertSee('aria-label="Volver a convocatorias"', false)
             ->assertSee('<select id="tipo_personal"', false)
@@ -269,20 +271,20 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertSee('Continuar')
             ->assertDontSee('Área o materia');
 
-        $this->actingAs($reviewer)
-            ->get(route('dictaminador.convocatorias.create', [
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create', [
                 'tipo_personal' => 'Docente',
                 'tipo_concurso' => 'Abierta',
             ]))
             ->assertOk()
             ->assertSee('aria-label="Cambiar tipo de convocatoria"', false)
-            ->assertSee('Área o materia')
+            ->assertSee('Disciplina del área de conocimiento')
             ->assertSee('Perfil académico')
             ->assertSee('Documentación obligatoria');
 
         foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
-            $response = $this->actingAs($reviewer)
-                ->get(route('dictaminador.convocatorias.create', [
+            $response = $this->actingAs($admin)
+                ->get(route('admin.convocatorias.create', [
                     'tipo_personal' => 'Docente',
                     'tipo_concurso' => $tipoConcurso,
                 ]))
@@ -299,12 +301,12 @@ class DictaminadorWorkspaceTest extends TestCase
             }
         }
 
-        $this->actingAs($reviewer)
-            ->get(route('dictaminador.convocatorias.create', ['tipo_personal' => 'Docente']))
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create', ['tipo_personal' => 'Docente']))
             ->assertSessionHasErrors('tipo_concurso');
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), [
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), [
                 ...$this->convocatoriaData(),
                 'tipo_personal' => 'Otro',
             ])
@@ -315,7 +317,7 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_active_unexpired_convocatorias_reserve_plazas_when_creating_or_editing(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $this->createConvocatoria([
             'titulo' => 'Convocatoria que reserva plaza',
             'detalles_especificos' => [
@@ -331,8 +333,8 @@ class DictaminadorWorkspaceTest extends TestCase
             ],
         ]);
 
-        $createResponse = $this->actingAs($reviewer)
-            ->get(route('dictaminador.convocatorias.create', [
+        $createResponse = $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create', [
                 'tipo_personal' => 'Docente',
                 'tipo_concurso' => 'Abierta',
             ]))
@@ -347,7 +349,7 @@ class DictaminadorWorkspaceTest extends TestCase
             ),
         );
 
-        $editResponse = $this->get(route('dictaminador.convocatorias.edit', $convocatoria))
+        $editResponse = $this->get(route('admin.convocatorias.edit', $convocatoria))
             ->assertOk()
             ->assertSee('aria-label="Volver a convocatorias"', false);
         $this->assertSame(
@@ -368,12 +370,12 @@ class DictaminadorWorkspaceTest extends TestCase
         $data = $this->convocatoriaData();
         $data['detalles']['plazas_seleccionadas'] = ['E3617'];
 
-        $this->post(route('dictaminador.convocatorias.store'), $data)
+        $this->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors([
                 'detalles.plazas_seleccionadas.0' => 'La plaza seleccionada (E3617) ya está asignada a otra convocatoria vigente.',
             ]);
 
-        $this->put(route('dictaminador.convocatorias.update', $convocatoria), $data)
+        $this->put(route('admin.convocatorias.update', $convocatoria), $data)
             ->assertSessionHasErrors([
                 'detalles.plazas_seleccionadas.0' => 'La plaza seleccionada (E3617) ya está asignada a otra convocatoria vigente.',
             ]);
@@ -384,7 +386,7 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_plaza_can_be_reused_after_its_convocatoria_is_inactive_expired_or_deleted(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $details = [
             ...$this->convocatoriaData()['detalles'],
             'plazas_seleccionadas' => ['E3617'],
@@ -406,9 +408,9 @@ class DictaminadorWorkspaceTest extends TestCase
         ]);
         $deletedConvocatoria->delete();
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), $this->convocatoriaData())
-            ->assertRedirect(route('dictaminador.convocatorias.index'));
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $this->convocatoriaData())
+            ->assertRedirect(route('admin.convocatorias.index'));
 
         $this->assertDatabaseHas('convocatorias', [
             'titulo' => 'Convocatoria de prueba',
@@ -418,21 +420,21 @@ class DictaminadorWorkspaceTest extends TestCase
     }
 
     #[DataProvider('convocatoriaVariants')]
-    public function test_reviewer_can_create_each_convocatoria_variant_with_its_details(
+    public function test_admin_can_create_each_convocatoria_variant_with_its_details(
         string $tipoPersonal,
         string $tipoConcurso,
         array $details,
     ): void {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), [
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), [
                 ...$this->convocatoriaData(),
                 'tipo_personal' => $tipoPersonal,
                 'tipo_concurso' => $tipoConcurso,
                 'detalles' => $details,
             ])
-            ->assertRedirect(route('dictaminador.convocatorias.index'));
+            ->assertRedirect(route('admin.convocatorias.index'));
 
         $convocatoria = Convocatoria::query()->firstOrFail();
 
@@ -448,19 +450,23 @@ class DictaminadorWorkspaceTest extends TestCase
             $convocatoria->plaza_disponible,
         );
         $this->assertSame(
-            $details['jornada_horario'] ?? 'No especificada',
+            match ([$tipoPersonal, $tipoConcurso]) {
+                ['Docente', 'Abierta'] => 'Días: '.$details['jornada_dias'].'; horario: '.$details['horario_laboral'],
+                ['Docente', 'Cerrada'] => $details['horas'].' horas',
+                default => $details['jornada_horario'] ?? 'No especificada',
+            },
             $convocatoria->jornada_horario,
         );
     }
 
     public function test_convocatoria_requires_the_selected_variants_details(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
         unset($data['detalles']['area_materia']);
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), $data)
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors('detalles.area_materia');
 
         $this->assertDatabaseCount('convocatorias', 0);
@@ -468,12 +474,12 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_docente_convocatoria_requires_at_least_one_selected_plaza(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
         unset($data['detalles']['plazas_seleccionadas']);
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), $data)
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors('detalles.plazas_seleccionadas');
 
         $this->assertDatabaseCount('convocatorias', 0);
@@ -484,12 +490,12 @@ class DictaminadorWorkspaceTest extends TestCase
         array $selectedPlazas,
         string $errorKey,
     ): void {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
         $data['detalles']['plazas_seleccionadas'] = $selectedPlazas;
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), $data)
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors($errorKey);
 
         $this->assertDatabaseCount('convocatorias', 0);
@@ -506,9 +512,47 @@ class DictaminadorWorkspaceTest extends TestCase
         ];
     }
 
+    public function test_docente_convocatoria_rejects_multiple_profiles_for_open_and_closed_types(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $expectedMessage = 'Cada convocatoria corresponde a un solo perfil de puesto y sus condiciones. Crea una convocatoria distinta para cada perfil o condición diferente.';
+
+        foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
+            $data = $this->convocatoriaData();
+            $data['tipo_concurso'] = $tipoConcurso;
+
+            if ($tipoConcurso === 'Cerrada') {
+                $data['detalles'] = self::convocatoriaVariants()['docente cerrada'][2];
+            }
+
+            $data['detalles']['plazas_seleccionadas'] = ['E3617', 'E3817'];
+
+            $this->actingAs($admin)
+                ->post(route('admin.convocatorias.store'), $data)
+                ->assertSessionHasErrors([
+                    'detalles.plazas_seleccionadas' => $expectedMessage,
+                ]);
+        }
+
+        $convocatoria = $this->createConvocatoria([
+            'detalles_especificos' => $this->convocatoriaData()['detalles'],
+        ]);
+        $updateData = $this->convocatoriaData();
+        $updateData['detalles']['plazas_seleccionadas'] = ['E3617', 'E3817'];
+
+        $this->actingAs($admin)
+            ->put(route('admin.convocatorias.update', $convocatoria), $updateData)
+            ->assertSessionHasErrors([
+                'detalles.plazas_seleccionadas' => $expectedMessage,
+            ]);
+
+        $this->assertSame(['E3617'], $convocatoria->refresh()->detalles_especificos['plazas_seleccionadas']);
+        $this->assertDatabaseCount('convocatorias', 1);
+    }
+
     public function test_non_docente_convocatoria_rejects_docente_plazas(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
         $data['tipo_personal'] = 'No docente';
         $data['detalles'] = [
@@ -524,8 +568,8 @@ class DictaminadorWorkspaceTest extends TestCase
             'plazas_seleccionadas' => ['E3617'],
         ];
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), $data)
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors('detalles');
 
         $this->assertDatabaseCount('convocatorias', 0);
@@ -533,15 +577,27 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_closed_convocatorias_reject_insufficient_seniority(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $closedCases = [
             [
                 'Docente',
                 [
+                    'numero_convocatoria' => 'DOC-TEST-003',
+                    'lugar_emision' => 'Matamoros, Tamaulipas',
+                    'fecha_emision' => today()->toDateString(),
+                    'instituto' => 'Instituto Tecnológico de Matamoros',
+                    'procesos_cerrados' => ['promocion'],
                     'categoria_actual' => 'Profesor Asociado',
                     'categoria_aspirada' => 'Profesor Titular',
                     'plazas_seleccionadas' => ['E3617'],
+                    'plazas_disponibles' => 1,
+                    'clave_presupuestal' => 'E3617',
+                    'descripcion_plaza' => 'Profesor Titular',
+                    'salario' => '22000.00',
+                    'horas' => '40',
                     'fecha_evaluacion' => today()->addDays(40)->toDateString(),
+                    'hora_evaluacion' => '09:00',
+                    'lugar_evaluacion' => 'Sala de juntas',
                     'antiguedad_minima_meses' => 11,
                     'constancias_merito' => 'Constancias de desempeño.',
                     'comision_dictaminadora' => 'Comisión académica institucional',
@@ -563,8 +619,8 @@ class DictaminadorWorkspaceTest extends TestCase
         ];
 
         foreach ($closedCases as [$tipoPersonal, $details]) {
-            $this->actingAs($reviewer)
-                ->post(route('dictaminador.convocatorias.store'), [
+            $this->actingAs($admin)
+                ->post(route('admin.convocatorias.store'), [
                     ...$this->convocatoriaData(),
                     'tipo_personal' => $tipoPersonal,
                     'tipo_concurso' => 'Cerrada',
@@ -578,12 +634,12 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_docente_open_convocatoria_rejects_unlisted_evaluation_methods(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
         $data['detalles']['pruebas_evaluacion'] = ['Evaluación no autorizada'];
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), $data)
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors('detalles.pruebas_evaluacion.0');
 
         $this->assertDatabaseCount('convocatorias', 0);
@@ -591,10 +647,10 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_convocatoria_rejects_unsupported_contest_type(): void
     {
-        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
-        $this->actingAs($reviewer)
-            ->post(route('dictaminador.convocatorias.store'), [
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), [
                 ...$this->convocatoriaData(),
                 'tipo_concurso' => 'Público Abierto',
             ])
@@ -986,10 +1042,16 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->actingAs($applicant)
             ->post(route('postulaciones.store', $convocatoria), [
                 'documentos' => $this->uploadedDocuments($documentKeys),
+                ...($tipoConcurso === 'Cerrada'
+                    ? ['procesos_solicitados' => ['promocion']]
+                    : []),
             ])
             ->assertRedirect();
 
         $postulacion = Postulacion::query()->with('documentos')->firstOrFail();
+        if ($tipoConcurso === 'Cerrada') {
+            $this->assertSame(['promocion'], $postulacion->informacion['procesos_solicitados']);
+        }
         $this->assertCount(count($documentKeys), $postulacion->documentos);
         $this->assertDatabaseCount('postulacion_documentos', count($documentKeys));
 
@@ -1010,6 +1072,82 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->get(route('postulaciones.show', $postulacion))
             ->assertOk()
             ->assertSee('Documentación enviada');
+    }
+
+    public function test_applicant_can_change_requested_closed_processes_when_resubmitting_a_returned_application(): void
+    {
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'procesos_cerrados' => ['promocion', 'regularizacion'],
+            ],
+        ]);
+        $postulacion = Postulacion::create([
+            'convocatoria_id' => $convocatoria->id,
+            'user_id' => $applicant->id,
+            'estatus' => Postulacion::STATUS_RETURNED,
+            'informacion' => [
+                'texto' => 'Información entregada.',
+                'procesos_solicitados' => ['promocion'],
+            ],
+        ]);
+
+        $this->actingAs($applicant)
+            ->patch(route('postulaciones.update', $postulacion), [
+                'informacion' => 'Información entregada.',
+                'procesos_solicitados' => ['regularizacion'],
+            ])
+            ->assertRedirect(route('postulaciones.show', $postulacion));
+
+        $this->assertSame(
+            ['regularizacion'],
+            $postulacion->refresh()->informacion['procesos_solicitados'],
+        );
+        $this->assertSame(Postulacion::STATUS_PENDING, $postulacion->estatus);
+    }
+
+    #[DataProvider('invalidClosedProcessSelections')]
+    public function test_applicant_cannot_request_more_than_two_or_unavailable_closed_processes(
+        array $requestedProcesses,
+        string $errorKey,
+    ): void {
+        Storage::fake('local');
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'procesos_cerrados' => ['promocion', 'compactacion'],
+            ],
+        ]);
+        $documentKeys = array_keys($convocatoria->applicantDocumentRequirements());
+
+        $this->actingAs($applicant)
+            ->post(route('postulaciones.store', $convocatoria), [
+                'procesos_solicitados' => $requestedProcesses,
+                'documentos' => $this->uploadedDocuments($documentKeys),
+            ])
+            ->assertSessionHasErrors($errorKey);
+
+        $this->assertDatabaseCount('postulaciones', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles('postulaciones'));
+    }
+
+    /**
+     * @return array<string, array{list<string>, string}>
+     */
+    public static function invalidClosedProcessSelections(): array
+    {
+        return [
+            'more than two processes' => [
+                ['promocion', 'compactacion', 'regularizacion'],
+                'procesos_solicitados',
+            ],
+            'process not offered by the convocatoria' => [
+                ['regularizacion'],
+                'procesos_solicitados.0',
+            ],
+        ];
     }
 
     public function test_applicant_cannot_submit_without_every_required_pdf(): void
@@ -1175,12 +1313,19 @@ class DictaminadorWorkspaceTest extends TestCase
             'name' => 'Private Applicant Name',
         ]);
         $otherApplicant = User::factory()->create(['role' => User::ROLE_USER]);
-        $convocatoria = $this->createConvocatoria(['estatus' => 'Cerrada']);
+        $convocatoria = $this->createConvocatoria([
+            'estatus' => 'Cerrada',
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'procesos_cerrados' => ['promocion', 'regularizacion'],
+            ],
+        ]);
         $approvedPostulacion = Postulacion::create([
             'convocatoria_id' => $convocatoria->id,
             'user_id' => $applicant->id,
             'estatus' => Postulacion::STATUS_APPROVED,
             'comentarios_revision' => 'Verifica las constancias antes de emitir el dictamen final.',
+            'informacion' => ['procesos_solicitados' => ['promocion', 'regularizacion']],
         ]);
         $pendingPostulacion = Postulacion::create([
             'convocatoria_id' => $convocatoria->id,
@@ -1195,6 +1340,7 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertDontSee($applicant->name)
             ->assertSee('Indicaciones del primer filtro')
             ->assertSee('Verifica las constancias antes de emitir el dictamen final.')
+            ->assertSee('Procesos solicitados')
             ->assertSee('Aprobado');
 
         $invalidPdf = UploadedFile::fake()->create('resultado.txt', 10, 'text/plain');
@@ -1202,10 +1348,14 @@ class DictaminadorWorkspaceTest extends TestCase
             ->from(route('dictaminador.segundo-filtro.postulacion', $approvedPostulacion))
             ->patch(route('dictaminador.segundo-filtro.result', $approvedPostulacion), [
                 'resultado_final' => Postulacion::FINAL_STATUS_APPROVED,
-                'documento_resultado' => $invalidPdf,
+                'proceso_ejercido' => 'compactacion',
+                'documento_resultado' => UploadedFile::fake()->createWithContent(
+                    'resultado-proceso-no-solicitado.pdf',
+                    "%PDF-1.4\nResultado inválido\n%%EOF",
+                ),
             ])
             ->assertRedirect(route('dictaminador.segundo-filtro.postulacion', $approvedPostulacion))
-            ->assertSessionHasErrors('documento_resultado');
+            ->assertSessionHasErrors('proceso_ejercido');
 
         $resultPdf = UploadedFile::fake()->createWithContent(
             'resultado.pdf',
@@ -1214,12 +1364,22 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->actingAs($reviewer)
             ->patch(route('dictaminador.segundo-filtro.result', $approvedPostulacion), [
                 'resultado_final' => Postulacion::FINAL_STATUS_APPROVED,
-                'documento_resultado' => $resultPdf,
+                'proceso_ejercido' => 'promocion',
+                'documento_resultado' => $invalidPdf,
             ])
+            ->assertRedirect(route('dictaminador.segundo-filtro.postulacion', $approvedPostulacion))
+            ->assertSessionHasErrors('documento_resultado');
+
+        $this->patch(route('dictaminador.segundo-filtro.result', $approvedPostulacion), [
+            'resultado_final' => Postulacion::FINAL_STATUS_APPROVED,
+            'proceso_ejercido' => 'promocion',
+            'documento_resultado' => $resultPdf,
+        ])
             ->assertRedirect(route('dictaminador.segundo-filtro.show', $convocatoria));
 
         $approvedPostulacion->refresh();
         $this->assertSame(Postulacion::FINAL_STATUS_APPROVED, $approvedPostulacion->resultado_final);
+        $this->assertSame('promocion', $approvedPostulacion->informacion['proceso_ejercido']);
         $this->assertSame($reviewer->id, $approvedPostulacion->resultado_revisado_por);
         Storage::disk('local')->assertExists($approvedPostulacion->documento_resultado_path);
         $this->assertDatabaseHas('audit_logs', [
@@ -1385,18 +1545,33 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertSame(Postulacion::STATUS_PENDING, $postulacion->refresh()->estatus);
     }
 
-    public function test_only_reviewers_can_manage_convocatorias_and_review_applicants(): void
+    public function test_only_reviewers_can_review_applicants_and_only_admins_can_manage_convocatorias(): void
     {
         $user = User::factory()->create();
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
 
-        foreach ([$user, $admin] as $account) {
+        $this->actingAs($reviewer)
+            ->get(route('dictaminador.convocatorias.index'))
+            ->assertOk();
+
+        foreach ([$user, $reviewer] as $account) {
             $this->actingAs($account);
-            $this->get(route('dictaminador.convocatorias.index'))->assertForbidden();
-            $this->get(route('dictaminador.convocatorias.create'))->assertForbidden();
-            $this->post(route('dictaminador.convocatorias.store'), $this->convocatoriaData())->assertForbidden();
-            $this->get(route('dictaminador.postulantes.index'))->assertForbidden();
+            $this->get(route('admin.convocatorias.create'))->assertForbidden();
+            $this->post(route('admin.convocatorias.store'), $this->convocatoriaData())->assertForbidden();
         }
+
+        $this->actingAs($user)
+            ->get(route('dictaminador.postulantes.index'))
+            ->assertForbidden();
+
+        $this->actingAs($reviewer)
+            ->get(route('dictaminador.postulantes.index'))
+            ->assertOk();
+
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create'))
+            ->assertOk();
     }
 
     /**
@@ -1456,18 +1631,31 @@ class DictaminadorWorkspaceTest extends TestCase
             'tipo_concurso' => 'Abierta',
             'tipo_personal' => 'Docente',
             'fecha_inicio' => today()->toDateString(),
-            'fecha_fin' => today()->addMonth()->toDateString(),
+            'fecha_fin' => today()->addWeekdays(10)->toDateString(),
             'estatus' => 'Activa',
             'requisitos_especificos' => 'Título profesional.',
             'detalles' => [
+                'numero_convocatoria' => 'DOC-TEST-001',
+                'lugar_emision' => 'Matamoros, Tamaulipas',
+                'fecha_emision' => today()->toDateString(),
+                'instituto' => 'Instituto Tecnológico de Matamoros',
                 'categoria_nivel' => 'Profesor Asociado',
-                'plazas_seleccionadas' => ['E3617', 'E3817'],
+                'plazas_seleccionadas' => ['E3617'],
                 'plazas_disponibles' => 2,
-                'jornada_horario' => 'Tiempo completo',
+                'jornada_dias' => 'Lunes a viernes',
+                'horario_laboral' => '08:00 a 16:00',
                 'salario' => '18000.00',
+                'area_conocimiento' => 'Ciencias Exactas e Ingenierías',
                 'area_materia' => 'Matemáticas',
+                'asignaturas' => ['Álgebra'],
+                'adscripcion' => 'Departamento de Ciencias Básicas',
+                'departamento_adscripcion' => 'Ciencias Básicas',
                 'perfil_academico' => 'Maestría en Matemáticas.',
-                'pruebas_evaluacion' => ['Interrogatorio'],
+                'requisitos_reglamentarios' => 'Cumplir la normativa institucional vigente.',
+                'fecha_evaluacion' => today()->addDays(20)->toDateString(),
+                'hora_evaluacion' => '09:00',
+                'lugar_evaluacion' => 'Sala de juntas',
+                'pruebas_evaluacion' => ['Interrogatorio sobre la materia'],
                 'documentacion_obligatoria' => 'Título y cédula profesional.',
             ],
         ];
@@ -1483,14 +1671,27 @@ class DictaminadorWorkspaceTest extends TestCase
                 'Docente',
                 'Abierta',
                 [
+                    'numero_convocatoria' => 'DOC-TEST-001',
+                    'lugar_emision' => 'Matamoros, Tamaulipas',
+                    'fecha_emision' => today()->toDateString(),
+                    'instituto' => 'Instituto Tecnológico de Matamoros',
                     'categoria_nivel' => 'Profesor Asociado',
-                    'plazas_seleccionadas' => ['E3617', 'E3817'],
+                    'plazas_seleccionadas' => ['E3617'],
                     'plazas_disponibles' => 2,
-                    'jornada_horario' => 'Tiempo completo',
+                    'jornada_dias' => 'Lunes a viernes',
+                    'horario_laboral' => '08:00 a 16:00',
                     'salario' => '18000.00',
+                    'area_conocimiento' => 'Ciencias Exactas e Ingenierías',
                     'area_materia' => 'Matemáticas',
+                    'asignaturas' => ['Álgebra'],
+                    'adscripcion' => 'Departamento de Ciencias Básicas',
+                    'departamento_adscripcion' => 'Ciencias Básicas',
                     'perfil_academico' => 'Maestría en Matemáticas.',
-                    'pruebas_evaluacion' => ['Interrogatorio'],
+                    'requisitos_reglamentarios' => 'Cumplir la normativa institucional vigente.',
+                    'fecha_evaluacion' => today()->addDays(20)->toDateString(),
+                    'hora_evaluacion' => '09:00',
+                    'lugar_evaluacion' => 'Sala de juntas',
+                    'pruebas_evaluacion' => ['Interrogatorio sobre la materia'],
                     'documentacion_obligatoria' => 'Título y cédula profesional.',
                 ],
             ],
@@ -1498,10 +1699,22 @@ class DictaminadorWorkspaceTest extends TestCase
                 'Docente',
                 'Cerrada',
                 [
+                    'numero_convocatoria' => 'DOC-TEST-002',
+                    'lugar_emision' => 'Matamoros, Tamaulipas',
+                    'fecha_emision' => today()->toDateString(),
+                    'instituto' => 'Instituto Tecnológico de Matamoros',
+                    'procesos_cerrados' => ['promocion', 'compactacion'],
                     'categoria_actual' => 'Profesor Asociado',
                     'categoria_aspirada' => 'Profesor Titular',
                     'plazas_seleccionadas' => ['E3815'],
+                    'plazas_disponibles' => 1,
+                    'clave_presupuestal' => 'E3815',
+                    'descripcion_plaza' => 'Profesor Titular de tiempo completo',
+                    'salario' => '22000.00',
+                    'horas' => '40',
                     'fecha_evaluacion' => today()->addDays(40)->toDateString(),
+                    'hora_evaluacion' => '09:00',
+                    'lugar_evaluacion' => 'Sala de juntas',
                     'antiguedad_minima_meses' => 12,
                     'constancias_merito' => 'Constancias de desempeño.',
                     'comision_dictaminadora' => 'Comisión académica institucional',

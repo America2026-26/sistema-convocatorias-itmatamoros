@@ -1,5 +1,5 @@
 <div class="grid gap-6 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)]">
-    <section aria-label="Calendario mensual" class="rounded-2xl border border-gray-200 bg-gray-50/50 p-4 sm:p-5">
+    <section aria-label="Calendario mensual" class="rounded-2xl border border-gray-200 bg-gray-50/50 p-2.5 sm:p-4 lg:p-5">
         <div class="mb-5 flex items-center justify-between gap-3">
             <a href="{{ route('calendario.institucional', ['mes' => $mesAnterior]) }}"
                 data-calendar-month-link
@@ -43,8 +43,8 @@
                     aria-haspopup="dialog"
                     aria-controls="calendar-event-dialog"
                     @if ($esHoy) aria-current="date" @endif
-                    class="flex min-h-16 w-full flex-col items-center gap-1 p-1.5 text-sm transition hover:bg-rose-50 focus:z-10 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-rose-700 sm:min-h-20 sm:p-2 {{ $esHoy ? 'bg-amber-100/80' : ($esMesActual ? 'bg-white' : 'bg-gray-50') }}">
-                    <span class="inline-flex size-8 items-center justify-center rounded-full font-medium {{ $esHoy ? 'bg-amber-600 text-white' : ($esMesActual ? 'text-gray-700' : 'text-gray-400') }}">
+                    class="flex min-h-14 w-full flex-col items-center gap-1 p-0.5 text-sm transition hover:bg-rose-50 focus:z-10 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-rose-700 sm:min-h-20 sm:p-2 {{ $esHoy ? 'bg-amber-100/80' : ($esMesActual ? 'bg-white' : 'bg-gray-50') }}">
+                    <span class="inline-flex size-6 items-center justify-center rounded-full font-medium sm:size-8 {{ $esHoy ? 'bg-amber-600 text-white' : ($esMesActual ? 'text-gray-700' : 'text-gray-400') }}">
                         {{ $dia->day }}
                     </span>
                     @if ($eventosDelDia->isNotEmpty())

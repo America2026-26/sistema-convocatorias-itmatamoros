@@ -86,13 +86,25 @@ class SegundoFiltroController extends Controller
         $postulacion->loadMissing('convocatoria');
         abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
 
-        $data = $request->validate([
+        $requestedProcesses = (array) data_get($postulacion->informacion, 'procesos_solicitados', []);
+        $rules = [
             'resultado_final' => ['required', Rule::in([
                 Postulacion::FINAL_STATUS_APPROVED,
                 Postulacion::FINAL_STATUS_NOT_APPROVED,
             ])],
             'documento_resultado' => ['required', 'file', 'mimes:pdf', 'extensions:pdf', 'max:10240'],
-        ]);
+        ];
+
+        if ($postulacion->convocatoria->tipo_concurso === 'Cerrada' && $requestedProcesses !== []) {
+            $rules['proceso_ejercido'] = [
+                'exclude_unless:resultado_final,'.Postulacion::FINAL_STATUS_APPROVED,
+                'required',
+                'string',
+                Rule::in($requestedProcesses),
+            ];
+        }
+
+        $data = $request->validate($rules);
         $path = $this->storePdf(
             $data['documento_resultado'],
             'resultado-postulacion-'.$postulacion->id.'-'.Str::uuid().'.pdf',
@@ -104,6 +116,7 @@ class SegundoFiltroController extends Controller
                 $postulacion,
                 $data['resultado_final'],
                 $path,
+                $data['proceso_ejercido'] ?? null,
             );
         } catch (Throwable $exception) {
             $this->cleanupPdf($path);
@@ -121,8 +134,9 @@ class SegundoFiltroController extends Controller
         Postulacion $postulacion,
         string $resultadoFinal,
         string $path,
+        ?string $procesoEjercido,
     ): void {
-        DB::transaction(function () use ($request, $postulacion, $resultadoFinal, $path): void {
+        DB::transaction(function () use ($request, $postulacion, $resultadoFinal, $path, $procesoEjercido): void {
             $convocatoria = Convocatoria::query()
                 ->lockForUpdate()
                 ->findOrFail($postulacion->convocatoria_id);
@@ -156,7 +170,7 @@ class SegundoFiltroController extends Controller
                 ]);
             }
 
-            $this->saveResult($request, $postulacion, $resultadoFinal, $path);
+            $this->saveResult($request, $postulacion, $resultadoFinal, $path, $procesoEjercido);
         });
     }
 
@@ -165,13 +179,23 @@ class SegundoFiltroController extends Controller
         Postulacion $postulacion,
         string $resultadoFinal,
         string $path,
+        ?string $procesoEjercido,
     ): void {
+        $information = $postulacion->informacion ?? [];
+
+        if ($procesoEjercido !== null) {
+            $information['proceso_ejercido'] = $procesoEjercido;
+        } else {
+            unset($information['proceso_ejercido']);
+        }
+
         $postulacion->update([
             'resultado_final' => $resultadoFinal,
             'documento_resultado_path' => $path,
             'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
             'resultado_revisado_por' => $request->user()->id,
             'resultado_revisado_en' => now(),
+            'informacion' => $information,
         ]);
 
         $applicant = $postulacion->user;

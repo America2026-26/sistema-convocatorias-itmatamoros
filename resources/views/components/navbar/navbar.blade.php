@@ -12,7 +12,7 @@
 
         <div class="flex items-center gap-2">
             @auth
-                <nav aria-label="Navegación principal" class="hidden items-center gap-1 md:flex">
+                <nav aria-label="Navegación principal" class="hidden items-center gap-1 xl:flex">
                     <a href="{{ route('dashboard') }}"
                         class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                         <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -311,7 +311,7 @@
             @auth
                 <button type="button" data-navbar-toggle aria-controls="mobile-navigation" aria-expanded="false"
                     aria-label="Abrir menú de navegación"
-                    class="inline-flex items-center justify-center rounded-lg p-2 text-white transition hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300 md:hidden">
+                    class="inline-flex items-center justify-center rounded-lg p-2 text-white transition hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300 xl:hidden">
                     <svg data-menu-icon class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                         aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
@@ -327,7 +327,7 @@
 
     @auth
         <nav id="mobile-navigation" data-navbar-menu aria-label="Navegación móvil"
-            class="hidden border-t border-white/15 px-4 pb-4 pt-2 md:hidden">
+            class="hidden border-t border-white/15 px-4 pb-4 pt-2 xl:hidden">
             <a href="{{ route('dashboard') }}"
                 class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                 <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">

@@ -21,6 +21,16 @@
                     <p class="mt-1 text-sm text-gray-600">{{ $postulacion->convocatoria->titulo }}</p>
                     <x-convocatoria-reviewer-deadline :convocatoria="$postulacion->convocatoria" />
                     <p class="mt-1 text-sm text-gray-600">Estatus del primer filtro: {{ ucfirst($postulacion->estatus) }}</p>
+                    @if ($postulacion->convocatoria->tipo_concurso === 'Cerrada')
+                        <div class="mt-3 rounded-lg bg-gray-50 p-3">
+                            <p class="text-xs font-semibold text-gray-600">Procesos solicitados</p>
+                            <ul class="mt-1 list-inside list-disc text-sm text-gray-800">
+                                @foreach ((array) data_get($postulacion->informacion, 'procesos_solicitados', []) as $process)
+                                    <li>{{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] ?? $process }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @endif
                 </div>
             </div>
 

@@ -5,34 +5,26 @@
 
 @php
     $plazaStatuses = [
-        'own' => [
-            'label' => 'Tu plaza',
-            'classes' => 'border-violet-300 bg-violet-100 text-violet-950 ring-1 ring-violet-200',
-        ],
-        'upcoming' => [
-            'label' => 'Próxima disponibilidad',
-            'classes' => 'border-amber-300 bg-amber-100 text-amber-950 ring-1 ring-amber-200',
-        ],
         'occupied' => [
             'label' => 'Ocupada',
-            'classes' => 'border-rose-300 bg-rose-100 text-rose-900 ring-1 ring-rose-200',
+            'classes' => 'border-slate-300 bg-slate-200 text-slate-800 ring-1 ring-slate-300',
         ],
-        'available' => [
-            'label' => 'Disponible en convocatoria',
+        'offered' => [
+            'label' => 'Ofertada en convocatoria vigente',
             'classes' => 'border-emerald-300 bg-emerald-100 text-emerald-900 ring-1 ring-emerald-200',
         ],
         'none' => [
-            'label' => 'Sin asignación ni convocatoria',
+            'label' => 'Sin oferta vigente',
             'classes' => 'border-slate-200 bg-slate-50 text-slate-700',
         ],
     ];
 
     $status = array_key_exists($status, $plazaStatuses) ? $status : 'none';
     $plazaStatus = $plazaStatuses[$status];
-    $focusRingClass = $status === 'available' ? 'focus:ring-emerald-500' : 'focus:ring-amber-500';
+    $focusRingClass = $status === 'offered' ? 'focus:ring-emerald-500' : 'focus:ring-slate-400';
 @endphp
 
-@if (in_array($status, ['upcoming', 'available'], true))
+@if ($status === 'offered')
     <a
         href="{{ route('home', ['plaza' => $code]) }}#convocatorias"
         {{ $attributes->merge([
@@ -40,7 +32,7 @@
         ]) }}
         data-plaza-code="{{ $code }}"
         data-plaza-status="{{ $status }}"
-        title="{{ $plazaStatus['label'] }}. Ver convocatorias relacionadas."
+        title="{{ $plazaStatus['label'] }}. Ver la convocatoria relacionada."
         aria-label="Plaza {{ $code }}: {{ $plazaStatus['label'] }}"
     >
         {{ $code }}

@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use RuntimeException;
@@ -53,7 +54,9 @@ class InconformidadController extends Controller
     {
         abort_unless($inconformidad->postulacion->convocatoria->isVisibleToReviewer(), 404);
 
-        $validated = $request->validate([
+        $postulacion = $inconformidad->postulacion->loadMissing('convocatoria');
+        $requestedProcesses = (array) data_get($postulacion->informacion, 'procesos_solicitados', []);
+        $rules = [
             'decision' => ['required', 'in:procedente,no_procedente'],
             'comentarios_resolucion' => ['required', 'string', 'max:10000'],
             'documento_resultado' => [
@@ -64,7 +67,18 @@ class InconformidadController extends Controller
                 'extensions:pdf',
                 'max:10240',
             ],
-        ]);
+        ];
+
+        if ($postulacion->convocatoria->tipo_concurso === 'Cerrada' && $requestedProcesses !== []) {
+            $rules['proceso_ejercido'] = [
+                'exclude_unless:decision,procedente',
+                'required',
+                'string',
+                Rule::in($requestedProcesses),
+            ];
+        }
+
+        $validated = $request->validate($rules);
         $path = null;
 
         if (isset($validated['documento_resultado'])) {
@@ -141,12 +155,19 @@ class InconformidadController extends Controller
                 ]);
 
                 if ($decision === Inconformidad::STATUS_PROCEDENTE) {
+                    $information = $postulacion->informacion ?? [];
+
+                    if (isset($validated['proceso_ejercido'])) {
+                        $information['proceso_ejercido'] = $validated['proceso_ejercido'];
+                    }
+
                     $postulacion->update([
                         'resultado_final' => Postulacion::FINAL_STATUS_APPROVED,
                         'documento_resultado_path' => $path,
                         'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
                         'resultado_revisado_por' => $request->user()->id,
                         'resultado_revisado_en' => now(),
+                        'informacion' => $information,
                     ]);
                 }
 

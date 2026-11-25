@@ -11,7 +11,7 @@
     $defaultEnd = old('fecha_fin', $convocatoria?->fecha_fin?->format('Y-m-d') ?? '');
     $publicationDate = $convocatoria?->fecha_publicacion?->format('Y-m-d') ?? now()->format('Y-m-d');
     $globalDeadline = $convocatoria?->reviewerDeadline()
-        ?? ($tipoPersonal === 'Docente' ? now()->startOfDay()->addDays(60) : now()->startOfDay()->addWeekdays(60));
+        ?? now()->startOfDay()->addDays(60);
 @endphp
 
 <form action="{{ $action }}" method="POST" data-convocatoria-form data-publication-date="{{ $publicationDate }}" @if(! $isEdit) data-auto-close-end @endif class="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
@@ -25,6 +25,11 @@
             @foreach ($errors->all() as $error)<p>{{ $error }}</p>@endforeach
         </div>
     @endif
+
+    <div role="note" class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-950">
+        <p class="font-semibold">Una convocatoria corresponde a un solo perfil de puesto y sus condiciones.</p>
+        <p class="mt-1">Si cambia el perfil, el área, la jornada, el horario, el salario o los requisitos, crea otra convocatoria. Puedes incluir varias vacantes solo si todas comparten el mismo perfil y condiciones.</p>
+    </div>
 
     <div>
         <label for="titulo" class="mb-1 block text-sm font-semibold text-gray-700">Título</label>
@@ -78,7 +83,7 @@
             </p>
             <p data-global-deadline-label class="mt-1 text-xs leading-5 text-gray-600">
                 Límite general para todo el proceso: {{ $globalDeadline->format('d/m/Y') }}
-                (60 {{ $tipoPersonal === 'Docente' ? 'días naturales' : 'días hábiles' }} desde la publicación).
+                (60 días naturales desde la publicación).
             </p>
             <p data-global-deadline-warning role="alert" hidden
                 class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
@@ -102,8 +107,31 @@
     <fieldset data-convocatoria-details data-tipo-personal="Docente" data-tipo-concurso="*"
         @if ($tipoPersonal !== 'Docente') disabled hidden @endif
         class="space-y-4 rounded-xl border border-rose-100 bg-rose-50/40 p-4 sm:p-5">
+        <legend class="px-2 text-base font-semibold text-gray-900">Datos del formato institucional docente</legend>
+        <p class="text-sm leading-6 text-gray-600">Estos datos identifican el documento emitido; revisa su numeración y sede antes de publicar.</p>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            @foreach ([
+                'numero_convocatoria' => ['Número de convocatoria', 'text'],
+                'lugar_emision' => ['Lugar de emisión', 'text'],
+                'fecha_emision' => ['Fecha de emisión', 'date'],
+                'instituto' => ['Instituto Tecnológico o centro', 'text'],
+            ] as $field => [$label, $type])
+                <div>
+                    <label for="detalles_{{ $field }}" class="mb-1 block text-sm font-semibold text-gray-700">{{ $label }}</label>
+                    <input id="detalles_{{ $field }}" type="{{ $type }}" name="detalles[{{ $field }}]"
+                        value="{{ old('detalles.'.$field, $details[$field] ?? ($field === 'fecha_emision' ? now()->format('Y-m-d') : '')) }}"
+                        @if ($type === 'text') maxlength="{{ $field === 'numero_convocatoria' ? 50 : 255 }}" @endif
+                        required class="{{ $controlClasses }}">
+                </div>
+            @endforeach
+        </div>
+    </fieldset>
+
+    <fieldset data-convocatoria-details data-tipo-personal="Docente" data-tipo-concurso="*"
+        @if ($tipoPersonal !== 'Docente') disabled hidden @endif
+        class="space-y-4 rounded-xl border border-rose-100 bg-rose-50/40 p-4 sm:p-5">
         <legend class="px-2 text-base font-semibold text-gray-900">Plazas docentes por jornada</legend>
-        <p class="text-sm leading-6 text-gray-600">Selecciona una plaza disponibles para esta convocatoria.</p>
+        <p class="text-sm leading-6 text-gray-600">Selecciona un solo perfil docente para esta convocatoria. Para ofrecer perfiles o condiciones diferentes, crea convocatorias separadas.</p>
         <details class="overflow-hidden rounded-xl border border-rose-200 bg-white"
             @if ($errors->has('detalles.plazas_seleccionadas') || $selectedTeachingPositions !== []) open @endif>
             <summary class="cursor-pointer px-4 py-3 text-sm font-semibold text-rose-950 transition hover:bg-rose-50">
@@ -168,10 +196,15 @@
             <div>
                 <label for="detalles_plazas_docente_abierto" class="mb-1 block text-sm font-semibold text-gray-700">Plazas disponibles</label>
                 <input id="detalles_plazas_docente_abierto" type="number" name="detalles[plazas_disponibles]" value="{{ old('detalles.plazas_disponibles', $details['plazas_disponibles'] ?? '') }}" min="1" step="1" required class="{{ $controlClasses }}">
+                <p class="mt-1 text-xs leading-5 text-gray-600">Indica cuántas vacantes comparten este mismo perfil y condiciones.</p>
             </div>
             <div>
-                <label for="detalles_jornada_docente_abierto" class="mb-1 block text-sm font-semibold text-gray-700">Jornada y horario</label>
-                <input id="detalles_jornada_docente_abierto" name="detalles[jornada_horario]" value="{{ old('detalles.jornada_horario', $details['jornada_horario'] ?? '') }}" required maxlength="150" class="{{ $controlClasses }}">
+                <label for="detalles_jornada_dias_docente" class="mb-1 block text-sm font-semibold text-gray-700">Días de trabajo</label>
+                <input id="detalles_jornada_dias_docente" name="detalles[jornada_dias]" value="{{ old('detalles.jornada_dias', $details['jornada_dias'] ?? '') }}" required maxlength="150" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_horario_laboral_docente" class="mb-1 block text-sm font-semibold text-gray-700">Horario de labores</label>
+                <input id="detalles_horario_laboral_docente" name="detalles[horario_laboral]" value="{{ old('detalles.horario_laboral', $details['horario_laboral'] ?? '') }}" required maxlength="150" class="{{ $controlClasses }}">
             </div>
             <div>
                 <label for="detalles_salario_docente_abierto" class="mb-1 block text-sm font-semibold text-gray-700">Salario mensual (MXN)</label>
@@ -179,12 +212,59 @@
             </div>
         </div>
         <div>
-            <label for="detalles_area_materia" class="mb-1 block text-sm font-semibold text-gray-700">Área o materia</label>
+            <label for="detalles_area_conocimiento" class="mb-1 block text-sm font-semibold text-gray-700">Área de conocimiento</label>
+            <select id="detalles_area_conocimiento" name="detalles[area_conocimiento]" required class="{{ $controlClasses }}">
+                <option value="">Selecciona un área</option>
+                @foreach (\App\Models\Convocatoria::KNOWLEDGE_AREAS as $area)
+                    <option value="{{ $area }}" @selected(old('detalles.area_conocimiento', $details['area_conocimiento'] ?? '') === $area)>{{ $area }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div>
+            <label for="detalles_area_materia" class="mb-1 block text-sm font-semibold text-gray-700">Disciplina del área de conocimiento</label>
             <input id="detalles_area_materia" name="detalles[area_materia]" value="{{ old('detalles.area_materia', $details['area_materia'] ?? '') }}" required maxlength="255" class="{{ $controlClasses }}">
+        </div>
+        <fieldset class="space-y-2">
+            <legend class="mb-1 text-sm font-semibold text-gray-700">Asignaturas (máximo 3)</legend>
+            @foreach (range(0, 2) as $index)
+                <label for="detalles_asignatura_{{ $index }}" class="sr-only">Asignatura {{ $index + 1 }}</label>
+                <input id="detalles_asignatura_{{ $index }}" name="detalles[asignaturas][]"
+                    value="{{ old('detalles.asignaturas.'.$index, $details['asignaturas'][$index] ?? '') }}"
+                    maxlength="255" @if ($index === 0) required @endif
+                    placeholder="Asignatura {{ $index + 1 }}" class="{{ $controlClasses }}">
+            @endforeach
+        </fieldset>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+                <label for="detalles_adscripcion_docente" class="mb-1 block text-sm font-semibold text-gray-700">Adscripción</label>
+                <input id="detalles_adscripcion_docente" name="detalles[adscripcion]" value="{{ old('detalles.adscripcion', $details['adscripcion'] ?? '') }}" required maxlength="255" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_departamento_adscripcion" class="mb-1 block text-sm font-semibold text-gray-700">Departamento de adscripción</label>
+                <input id="detalles_departamento_adscripcion" name="detalles[departamento_adscripcion]" value="{{ old('detalles.departamento_adscripcion', $details['departamento_adscripcion'] ?? '') }}" required maxlength="255" class="{{ $controlClasses }}">
+            </div>
         </div>
         <div>
             <label for="detalles_perfil_academico" class="mb-1 block text-sm font-semibold text-gray-700">Perfil académico requerido</label>
             <textarea id="detalles_perfil_academico" name="detalles[perfil_academico]" rows="3" maxlength="5000" required class="{{ $controlClasses }}">{{ old('detalles.perfil_academico', $details['perfil_academico'] ?? '') }}</textarea>
+        </div>
+        <div>
+            <label for="detalles_requisitos_reglamentarios" class="mb-1 block text-sm font-semibold text-gray-700">Requisitos reglamentarios aplicables</label>
+            <textarea id="detalles_requisitos_reglamentarios" name="detalles[requisitos_reglamentarios]" rows="3" maxlength="5000" required class="{{ $controlClasses }}">{{ old('detalles.requisitos_reglamentarios', $details['requisitos_reglamentarios'] ?? '') }}</textarea>
+        </div>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+                <label for="detalles_fecha_evaluacion_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Fecha de evaluación</label>
+                <input id="detalles_fecha_evaluacion_abierta" type="date" name="detalles[fecha_evaluacion]" value="{{ old('detalles.fecha_evaluacion', $details['fecha_evaluacion'] ?? '') }}" required class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_hora_evaluacion_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Hora de evaluación</label>
+                <input id="detalles_hora_evaluacion_abierta" type="time" name="detalles[hora_evaluacion]" value="{{ old('detalles.hora_evaluacion', $details['hora_evaluacion'] ?? '') }}" required class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_lugar_evaluacion_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Lugar de evaluación</label>
+                <input id="detalles_lugar_evaluacion_abierta" name="detalles[lugar_evaluacion]" value="{{ old('detalles.lugar_evaluacion', $details['lugar_evaluacion'] ?? '') }}" required maxlength="255" class="{{ $controlClasses }}">
+            </div>
         </div>
         <fieldset class="space-y-2">
             <legend class="mb-1 text-sm font-semibold text-gray-700">Pruebas de evaluación</legend>
@@ -207,6 +287,16 @@
         @if ($tipoPersonal !== 'Docente' || $tipoConcurso !== 'Cerrada') disabled hidden @endif
         class="space-y-4 rounded-lg border border-gray-200 p-4">
         <legend class="px-2 text-base font-semibold text-gray-900">Bases para concurso docente cerrado</legend>
+        <fieldset class="space-y-2">
+            <legend class="text-sm font-semibold text-gray-700">Procesos disponibles para las personas aspirantes</legend>
+            @foreach (\App\Models\Convocatoria::CLOSED_PROCESS_TYPES as $process => $label)
+                <label class="flex items-center gap-2 text-sm text-gray-700">
+                    <input type="checkbox" name="detalles[procesos_cerrados][]" value="{{ $process }}"
+                        @checked(in_array($process, (array) old('detalles.procesos_cerrados', $details['procesos_cerrados'] ?? array_keys(\App\Models\Convocatoria::CLOSED_PROCESS_TYPES)), true))>
+                    <span>{{ $label }}</span>
+                </label>
+            @endforeach
+        </fieldset>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
                 <label for="detalles_categoria_actual" class="mb-1 block text-sm font-semibold text-gray-700">Categoría actual</label>
@@ -223,6 +313,37 @@
             <div>
                 <label for="detalles_antiguedad_docente" class="mb-1 block text-sm font-semibold text-gray-700">Antigüedad mínima (meses)</label>
                 <input id="detalles_antiguedad_docente" type="number" name="detalles[antiguedad_minima_meses]" value="{{ old('detalles.antiguedad_minima_meses', $details['antiguedad_minima_meses'] ?? 12) }}" min="12" step="1" required class="{{ $controlClasses }}">
+            </div>
+        </div>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+                <label for="detalles_plazas_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Plazas disponibles</label>
+                <input id="detalles_plazas_cerrada" type="number" name="detalles[plazas_disponibles]" value="{{ old('detalles.plazas_disponibles', $details['plazas_disponibles'] ?? 1) }}" min="1" step="1" required class="{{ $controlClasses }}">
+                <p class="mt-1 text-xs leading-5 text-gray-600">Indica cuántas vacantes comparten este mismo perfil y condiciones.</p>
+            </div>
+            <div>
+                <label for="detalles_clave_presupuestal" class="mb-1 block text-sm font-semibold text-gray-700">Clave presupuestal</label>
+                <input id="detalles_clave_presupuestal" name="detalles[clave_presupuestal]" value="{{ old('detalles.clave_presupuestal', $details['clave_presupuestal'] ?? '') }}" required maxlength="100" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_descripcion_plaza" class="mb-1 block text-sm font-semibold text-gray-700">Descripción de la plaza</label>
+                <input id="detalles_descripcion_plaza" name="detalles[descripcion_plaza]" value="{{ old('detalles.descripcion_plaza', $details['descripcion_plaza'] ?? '') }}" required maxlength="500" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_salario_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Salario mensual (MXN)</label>
+                <input id="detalles_salario_docente_cerrada" type="number" name="detalles[salario]" value="{{ old('detalles.salario', $details['salario'] ?? '') }}" min="0" step="0.01" required class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_horas_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Horas de la plaza</label>
+                <input id="detalles_horas_cerrada" name="detalles[horas]" value="{{ old('detalles.horas', $details['horas'] ?? '') }}" required maxlength="50" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_hora_evaluacion_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Hora de evaluación</label>
+                <input id="detalles_hora_evaluacion_cerrada" type="time" name="detalles[hora_evaluacion]" value="{{ old('detalles.hora_evaluacion', $details['hora_evaluacion'] ?? '') }}" required class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_lugar_evaluacion_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Lugar de evaluación</label>
+                <input id="detalles_lugar_evaluacion_cerrada" name="detalles[lugar_evaluacion]" value="{{ old('detalles.lugar_evaluacion', $details['lugar_evaluacion'] ?? '') }}" required maxlength="255" class="{{ $controlClasses }}">
             </div>
         </div>
         <div>
@@ -251,6 +372,7 @@
             <div>
                 <label for="detalles_plazas_no_docente" class="mb-1 block text-sm font-semibold text-gray-700">Plazas disponibles</label>
                 <input id="detalles_plazas_no_docente" type="number" name="detalles[plazas_disponibles]" value="{{ old('detalles.plazas_disponibles', $details['plazas_disponibles'] ?? '') }}" min="1" step="1" required class="{{ $controlClasses }}">
+                <p class="mt-1 text-xs leading-5 text-gray-600">Indica cuántas vacantes comparten este mismo perfil y condiciones.</p>
             </div>
             <div>
                 <label for="detalles_salario_no_docente" class="mb-1 block text-sm font-semibold text-gray-700">Salario mensual (MXN)</label>

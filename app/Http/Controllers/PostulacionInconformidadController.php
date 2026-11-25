@@ -118,6 +118,6 @@ class PostulacionInconformidadController extends Controller
 
         return $deadline === null
             ? 'No se encontró la fecha del dictamen para determinar el plazo de inconformidad.'
-            : 'El plazo de 10 días hábiles para presentar una inconformidad venció el '.$deadline->format('d/m/Y').'.';
+            : 'El plazo de 10 días naturales para presentar una inconformidad venció el '.$deadline->format('d/m/Y').'.';
     }
 }

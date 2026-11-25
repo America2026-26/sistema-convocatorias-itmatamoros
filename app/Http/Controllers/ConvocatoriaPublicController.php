@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Convocatoria;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\View\View;
 
 class ConvocatoriaPublicController extends Controller
@@ -19,5 +21,19 @@ class ConvocatoriaPublicController extends Controller
             : null;
 
         return view('convocatorias.show', compact('convocatoria', 'postulacionExistente'));
+    }
+
+    public function downloadPdf(Convocatoria $convocatoria): Response
+    {
+        abort_if($convocatoria->estatus === 'Borrador', 404);
+        abort_unless($convocatoria->tipo_personal === 'Docente', 404);
+
+        return Pdf::loadView('convocatorias.pdf', [
+            'convocatoria' => $convocatoria,
+            'details' => $convocatoria->detalles_especificos ?? [],
+            'documentRequirements' => $convocatoria->applicantDocumentRequirements(),
+        ])
+            ->setPaper('letter', 'portrait')
+            ->download('convocatoria-'.$convocatoria->id.'.pdf');
     }
 }

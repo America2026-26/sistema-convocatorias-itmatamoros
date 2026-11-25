@@ -95,7 +95,7 @@ class Postulacion extends Model
 
     public function inconformidadDeadline(): ?Carbon
     {
-        return $this->resultado_revisado_en?->copy()->startOfDay()->addWeekdays(10)->endOfDay();
+        return $this->resultado_revisado_en?->copy()->startOfDay()->addDays(10)->endOfDay();
     }
 
     public function isInconformidadPeriodOpen(): bool

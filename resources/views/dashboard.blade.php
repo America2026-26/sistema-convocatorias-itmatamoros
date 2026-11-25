@@ -43,6 +43,59 @@
             </article>
         </div>
 
+        @if (auth()->user()->tipo_usuario === 'aspirante_docente')
+            @php
+                $teachingPositionsByLevel = [];
+
+                foreach (\App\Models\Convocatoria::TEACHING_POSITIONS as $code => $description) {
+                    [$level, $schedule] = explode(' · ', $description, 2);
+                    $teachingPositionsByLevel[$level][$code] = $schedule;
+                }
+            @endphp
+
+            <section class="space-y-4 rounded-xl border border-gray-200 bg-white p-5 sm:p-6"
+                aria-labelledby="teaching-plazas-heading">
+                <header>
+                    <h2 id="teaching-plazas-heading" class="text-lg font-bold text-gray-950">Estado de plazas docentes</h2>
+                    <p class="mt-1 text-sm text-gray-600">Plazas agrupadas por nivel y jornada. Su estado refleja las convocatorias vigentes y la ocupación actual.</p>
+                </header>
+
+                <div class="space-y-4">
+                    @foreach ($teachingPositionsByLevel as $level => $positions)
+                        <section class="space-y-2" aria-label="{{ $level }}">
+                            <h3 class="text-sm font-bold text-gray-800">{{ $level }}</h3>
+                            <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                                @foreach ($positions as $code => $schedule)
+                                    <div class="flex items-center justify-between gap-3 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5">
+                                        <span class="text-sm text-gray-600">{{ $schedule }}</span>
+                                        <x-plaza-code :code="$code" :status="$plazaStatuses[$code] ?? 'none'" class="shrink-0" />
+                                    </div>
+                                @endforeach
+                            </div>
+                        </section>
+                    @endforeach
+                </div>
+
+                <aside class="border-t border-gray-100 pt-3" aria-labelledby="teaching-plazas-legend">
+                    <h3 id="teaching-plazas-legend" class="text-xs font-semibold uppercase tracking-wide text-gray-500">Significado de los colores</h3>
+                    <ul class="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-xs text-gray-600">
+                        <li class="flex items-center gap-2">
+                            <span aria-hidden="true" class="h-3 w-3 rounded-full bg-emerald-500"></span>
+                            Verde: ofertada en convocatoria vigente
+                        </li>
+                        <li class="flex items-center gap-2">
+                            <span aria-hidden="true" class="h-3 w-3 rounded-full bg-slate-400"></span>
+                            Gris: plaza ocupada
+                        </li>
+                        <li class="flex items-center gap-2">
+                            <span aria-hidden="true" class="h-3 w-3 rounded-full border border-slate-300 bg-slate-50"></span>
+                            Neutro: sin ocupante ni oferta vigente
+                        </li>
+                    </ul>
+                </aside>
+            </section>
+        @endif
+
         <section
             class="space-y-4 rounded-xl border border-gray-200 bg-white p-5 sm:p-6"
             aria-labelledby="applications-heading"

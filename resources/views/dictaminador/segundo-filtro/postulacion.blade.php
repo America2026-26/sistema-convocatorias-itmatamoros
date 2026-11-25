@@ -19,6 +19,16 @@
             <h1 class="text-2xl font-bold text-gray-900">Expediente #{{ $postulacion->id }}</h1>
             <p class="mt-1 text-sm text-gray-600">{{ $postulacion->convocatoria->titulo }}</p>
             <x-convocatoria-reviewer-deadline :convocatoria="$postulacion->convocatoria" />
+            @if ($postulacion->convocatoria->tipo_concurso === 'Cerrada')
+                <div class="mt-3 rounded-lg bg-gray-50 p-3">
+                    <p class="text-xs font-semibold text-gray-600">Procesos solicitados</p>
+                    <ul class="mt-1 list-inside list-disc text-sm text-gray-800">
+                        @foreach ((array) data_get($postulacion->informacion, 'procesos_solicitados', []) as $process)
+                            <li>{{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] ?? $process }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+            @endif
 
             @if ($postulacion->comentarios_revision)
                 <section class="mt-5 rounded-lg border border-sky-200 bg-sky-50 p-4">
@@ -50,6 +60,20 @@
                             <option value="{{ \App\Models\Postulacion::FINAL_STATUS_NOT_APPROVED }}" @selected(old('resultado_final') === \App\Models\Postulacion::FINAL_STATUS_NOT_APPROVED)>No aprobado</option>
                         </select>
                     </label>
+                    @if ($postulacion->convocatoria->tipo_concurso === 'Cerrada' && data_get($postulacion->informacion, 'procesos_solicitados'))
+                        <label class="block text-sm font-medium text-gray-700">
+                            Proceso que se ejercerá si se aprueba
+                            <select name="proceso_ejercido" class="mt-1 block w-full rounded-lg border-gray-300 text-sm focus:border-rose-800 focus:ring-rose-800">
+                                <option value="">Selecciona un proceso</option>
+                                @foreach ((array) data_get($postulacion->informacion, 'procesos_solicitados', []) as $process)
+                                    <option value="{{ $process }}" @selected(old('proceso_ejercido') === $process)>
+                                        {{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] ?? $process }}
+                                    </option>
+                                @endforeach
+                            </select>
+                            <span class="mt-1 block text-xs text-gray-500">Obligatorio al elegir “Aprobado”.</span>
+                        </label>
+                    @endif
                     <label class="block text-sm font-medium text-gray-700">
                         PDF del resultado (máximo 10 MB)
                         <input type="file" name="documento_resultado" accept="application/pdf,.pdf" required

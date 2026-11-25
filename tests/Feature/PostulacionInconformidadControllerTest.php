@@ -72,10 +72,10 @@ class PostulacionInconformidadControllerTest extends TestCase
             ->assertSee('Descargar PDF de inconformidad');
     }
 
-    public function test_applicant_can_submit_an_appeal_on_the_tenth_business_day_after_the_decision(): void
+    public function test_applicant_can_submit_an_appeal_on_the_tenth_natural_day_after_the_decision(): void
     {
         Storage::fake('local');
-        $this->travelTo('2026-12-15 12:00:00');
+        $this->travelTo('2026-12-11 12:00:00');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $postulacion = Postulacion::create([
             'convocatoria_id' => $this->createConvocatoria()->id,
@@ -88,7 +88,7 @@ class PostulacionInconformidadControllerTest extends TestCase
         $this->actingAs($applicant)
             ->get(route('postulaciones.show', $postulacion))
             ->assertOk()
-            ->assertSee('15/12/2026');
+            ->assertSee('11/12/2026');
 
         $this->post(route('postulaciones.inconformidades.store', $postulacion), [
             'motivo' => 'Solicito revisar nuevamente el resultado.',
@@ -103,10 +103,10 @@ class PostulacionInconformidadControllerTest extends TestCase
         $this->assertDatabaseCount('inconformidades', 1);
     }
 
-    public function test_applicant_cannot_submit_an_appeal_after_ten_business_days(): void
+    public function test_applicant_cannot_submit_an_appeal_after_ten_natural_days(): void
     {
         Storage::fake('local');
-        $this->travelTo('2026-12-16 12:00:00');
+        $this->travelTo('2026-12-12 12:00:00');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $postulacion = Postulacion::create([
             'convocatoria_id' => $this->createConvocatoria()->id,
@@ -119,7 +119,7 @@ class PostulacionInconformidadControllerTest extends TestCase
         $this->actingAs($applicant)
             ->get(route('postulaciones.show', $postulacion))
             ->assertOk()
-            ->assertSee('venció el 15/12/2026')
+            ->assertSee('venció el 11/12/2026')
             ->assertSee('Plazo de inconformidad vencido')
             ->assertSee('disabled', false);
 

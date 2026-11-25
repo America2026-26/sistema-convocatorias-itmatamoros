@@ -54,6 +54,12 @@
                     <p class="mt-1 text-sm text-emerald-900">
                         {{ $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED ? 'Aprobado' : 'No aprobado' }}
                     </p>
+                    @if (data_get($postulacion->informacion, 'proceso_ejercido'))
+                        <p class="mt-2 text-sm text-emerald-900">
+                            Proceso ejercido:
+                            {{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[data_get($postulacion->informacion, 'proceso_ejercido')] ?? data_get($postulacion->informacion, 'proceso_ejercido') }}
+                        </p>
+                    @endif
                     @if ($postulacion->documento_resultado_path)
                         <a href="{{ route('postulaciones.resultado', $postulacion) }}"
                             class="mt-3 inline-flex rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-900">
@@ -123,7 +129,7 @@
                     </p>
                     @if ($inconformidadPeriodOpen)
                         <p class="mt-2 text-sm text-violet-900">
-                            Puedes enviarla hasta el {{ $inconformidadDeadline->format('d/m/Y') }} (10 días hábiles después del dictamen).
+                            Puedes enviarla hasta el {{ $inconformidadDeadline->format('d/m/Y') }} (10 días naturales después del dictamen preliminar).
                         </p>
                     <form action="{{ route('postulaciones.inconformidades.store', $postulacion) }}" method="POST"
                         enctype="multipart/form-data" class="mt-4 space-y-4">
@@ -146,7 +152,7 @@
                     @else
                         <p role="status" class="mt-3 text-sm text-violet-900">
                             @if ($inconformidadDeadline)
-                                El plazo de 10 días hábiles para presentar una inconformidad ya venció el {{ $inconformidadDeadline->format('d/m/Y') }}.
+                                El plazo de 10 días naturales para presentar una inconformidad ya venció el {{ $inconformidadDeadline->format('d/m/Y') }}.
                             @else
                                 No se encontró la fecha del dictamen y el plazo para presentar una inconformidad no está disponible.
                             @endif
@@ -161,6 +167,16 @@
 
             <section class="mt-6 border-t border-gray-100 pt-5">
                 <h2 class="font-bold text-gray-900">Información compartida</h2>
+                @if ($postulacion->convocatoria->tipo_concurso === 'Cerrada')
+                    <div class="mt-3">
+                        <h3 class="text-sm font-semibold text-gray-700">Procesos solicitados</h3>
+                        <ul class="mt-1 list-inside list-disc text-sm text-gray-700">
+                            @foreach ((array) data_get($postulacion->informacion, 'procesos_solicitados', []) as $process)
+                                <li>{{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] ?? $process }}</li>
+                            @endforeach
+                        </ul>
+                    </div>
+                @endif
                 <dl class="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
                     <div><dt class="text-xs font-semibold text-gray-500">Nombre</dt><dd class="mt-1 text-gray-900">{{ trim(collect([$perfil['nombre'] ?? null, $perfil['apellido_paterno'] ?? null, $perfil['apellido_materno'] ?? null])->filter()->implode(' ')) ?: $postulacion->user->name }}</dd></div>
                     <div><dt class="text-xs font-semibold text-gray-500">Correo</dt><dd class="mt-1 text-gray-900">{{ $perfil['email'] ?? $postulacion->user->email }}</dd></div>

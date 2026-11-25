@@ -6,7 +6,7 @@
     <div data-calendar-root class="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
         <x-back-button href="{{ route('dashboard') }}" label="Volver al panel" />
 
-        <div class="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-8">
+        <div class="rounded-2xl border border-gray-200 bg-white p-3 shadow-sm sm:p-6 lg:p-8">
             <header
                 class="mb-8 flex flex-col gap-4 border-b border-gray-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
                 <div>

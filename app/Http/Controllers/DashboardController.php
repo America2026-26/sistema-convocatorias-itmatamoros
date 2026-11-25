@@ -89,7 +89,7 @@ class DashboardController extends Controller
         return view('dashboard', [
             'postulaciones' => $postulaciones,
             'unreadNotificationsCount' => $user->unreadNotifications()->count(),
-            'plazaStatuses' => $this->teachingPlazaStatuses($user),
+            'plazaStatuses' => $this->teachingPlazaStatuses(),
         ]);
     }
 
@@ -148,7 +148,7 @@ class DashboardController extends Controller
     /**
      * @return array<string, string>
      */
-    private function teachingPlazaStatuses(User $user): array
+    private function teachingPlazaStatuses(): array
     {
         $occupiedPlazaCodes = User::query()
             ->where('role', User::ROLE_USER)
@@ -157,10 +157,11 @@ class DashboardController extends Controller
             ->pluck('plaza_jornada')
             ->all();
 
-        $availablePlazaCodes = Convocatoria::query()
+        $offeredPlazaCodes = Convocatoria::query()
             ->where('tipo_personal', 'Docente')
-            ->where('estatus', 'Activa') // <- 1. Solo convocatorias activas
-            ->whereDate('fecha_fin', '>=', today()) // <- 2. Que aún no hayan expirado
+            ->where('estatus', 'Activa')
+            ->whereDate('fecha_inicio', '<=', today())
+            ->whereDate('fecha_fin', '>=', today())
             ->get(['detalles_especificos'])
             ->flatMap(static function (Convocatoria $convocatoria): array {
                 $selectedPlazaCodes = $convocatoria->detalles_especificos['plazas_seleccionadas'] ?? [];
@@ -172,35 +173,14 @@ class DashboardController extends Controller
             ->unique()
             ->all();
 
-        $upcomingVacancyPlazaCodes = Postulacion::query()
-            ->join('users', 'users.id', '=', 'postulaciones.user_id')
-            ->join('convocatorias', 'convocatorias.id', '=', 'postulaciones.convocatoria_id')
-            ->whereIn('postulaciones.estatus', [
-                Postulacion::STATUS_PENDING,
-                Postulacion::STATUS_APPROVED,
-            ])
-            ->where('convocatorias.tipo_personal', 'Docente')
-            ->where('users.role', User::ROLE_USER)
-            ->where('users.tipo_usuario', 'aspirante_docente')
-            ->whereNotNull('users.plaza_jornada')
-            ->whereNull('users.deleted_at')
-            ->distinct()
-            ->pluck('users.plaza_jornada')
-            ->filter(static fn (mixed $code): bool => is_string($code)
-                && array_key_exists($code, Convocatoria::TEACHING_POSITIONS))
-            ->all();
-
         $occupiedPlazaCodes = array_fill_keys($occupiedPlazaCodes, true);
-        $availablePlazaCodes = array_fill_keys($availablePlazaCodes, true);
-        $upcomingVacancyPlazaCodes = array_fill_keys($upcomingVacancyPlazaCodes, true);
+        $offeredPlazaCodes = array_fill_keys($offeredPlazaCodes, true);
         $plazaStatuses = [];
 
         foreach (array_keys(Convocatoria::TEACHING_POSITIONS) as $code) {
             $plazaStatuses[$code] = match (true) {
-                isset($upcomingVacancyPlazaCodes[$code]) => 'upcoming',
-                $user->plaza_jornada === $code => 'own',
                 isset($occupiedPlazaCodes[$code]) => 'occupied',
-                isset($availablePlazaCodes[$code]) => 'available',
+                isset($offeredPlazaCodes[$code]) => 'offered',
                 default => 'none',
             };
         }

@@ -193,6 +193,61 @@ class ConvocatoriaPublicControllerTest extends TestCase
             ->assertNotFound();
     }
 
+    #[DataProvider('docentePdfVariants')]
+    public function test_published_docente_convocatorias_download_a_valid_pdf(
+        string $tipoConcurso,
+        array $details,
+    ): void {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => $tipoConcurso,
+            'detalles_especificos' => $details,
+        ]);
+
+        $response = $this->get(route('convocatorias.pdf', $convocatoria));
+
+        $response->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertSame('%PDF-', substr((string) $response->getContent(), 0, 5));
+    }
+
+    public static function docentePdfVariants(): array
+    {
+        return [
+            'concurso abierto' => [
+                'Abierta',
+                [
+                    'numero_convocatoria' => 'DOC-001',
+                    'instituto' => 'Instituto de prueba',
+                    'plazas_seleccionadas' => ['E3817'],
+                    'area_conocimiento' => 'Ciencias Exactas e Ingenierías',
+                    'area_materia' => 'Matemáticas',
+                    'asignaturas' => ['Álgebra'],
+                    'pruebas_evaluacion' => ['Interrogatorio sobre la materia'],
+                ],
+            ],
+            'concurso cerrado' => [
+                'Cerrada',
+                [
+                    'numero_convocatoria' => 'DOC-002',
+                    'instituto' => 'Instituto de prueba',
+                    'procesos_cerrados' => ['promocion', 'compactacion'],
+                    'categoria_actual' => 'Profesor Asociado',
+                    'categoria_aspirada' => 'Profesor Titular',
+                    'plazas_seleccionadas' => ['E3817'],
+                ],
+            ],
+        ];
+    }
+
+    public function test_draft_and_non_docente_convocatorias_cannot_download_a_pdf(): void
+    {
+        $draft = $this->createConvocatoria(['estatus' => 'Borrador']);
+        $nonDocente = $this->createConvocatoria(['tipo_personal' => 'No docente']);
+
+        $this->get(route('convocatorias.pdf', $draft))->assertNotFound();
+        $this->get(route('convocatorias.pdf', $nonDocente))->assertNotFound();
+    }
+
     public function test_applicant_sees_submitted_convocatorias_as_applied_and_can_open_the_expedient(): void
     {
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
@@ -262,21 +317,21 @@ class ConvocatoriaPublicControllerTest extends TestCase
             'detalles_especificos' => $details,
         ]);
 
-        foreach ([
-            $this->get(route('home')),
-            $this->get(route('convocatorias.show', $convocatoria)),
-        ] as $response) {
-            $response->assertOk()
-                ->assertSee($convocatoria->titulo)
-                ->assertSee('Información adicional publicada.');
+        $this->get(route('home'))
+            ->assertOk()
+            ->assertSee($convocatoria->titulo);
 
-            foreach ($visibleText as $text) {
-                $response->assertSee($text);
-            }
+        $response = $this->get(route('convocatorias.show', $convocatoria));
+        $response->assertOk()
+            ->assertSee($convocatoria->titulo)
+            ->assertSee('Información adicional publicada.');
 
-            foreach ($visibleDocuments as $document) {
-                $response->assertSee($document);
-            }
+        foreach ($visibleText as $text) {
+            $response->assertSee($text);
+        }
+
+        foreach ($visibleDocuments as $document) {
+            $response->assertSee($document);
         }
     }
 
@@ -291,7 +346,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
                 'Abierta',
                 [
                     'categoria_nivel' => 'Profesor Asociado',
-                    'plazas_seleccionadas' => ['E3617', 'E3817'],
+                    'plazas_seleccionadas' => ['E3617'],
                     'plazas_disponibles' => 2,
                     'jornada_horario' => 'Tiempo completo',
                     'salario' => '18000.00',
@@ -300,7 +355,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
                     'pruebas_evaluacion' => ['Interrogatorio'],
                     'documentacion_obligatoria' => 'Acreditación de experiencia.',
                 ],
-                ['Plazas seleccionadas', 'E3617', 'Nivel 17', '½ Tiempo', 'E3817', 'Tiempo Completo', 'Área o materia', 'Álgebra', 'Doctorado en Matemáticas.', 'Interrogatorio', 'Acreditación de experiencia.'],
+                ['Plazas de la convocatoria', 'E3617', 'Nivel 17', '½ Tiempo', 'Disciplina del área de conocimiento', 'Álgebra', 'Doctorado en Matemáticas.', 'Interrogatorio', 'Acreditación de experiencia.'],
                 ['Currículum Vitae documentado en PDF', 'Debe incluir constancias de experiencia docente y profesional.', 'Cédula profesional en PDF'],
             ],
             'docente cerrada' => [
@@ -315,7 +370,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
                     'constancias_merito' => 'Constancias de publicaciones recientes.',
                     'comision_dictaminadora' => 'Comisión académica institucional',
                 ],
-                ['Plazas seleccionadas', 'E3815', 'Nivel 15', 'Tiempo Completo', 'Categoría actual', 'Profesor Titular', 'Fecha de evaluación', '12 meses', 'Constancias de publicaciones recientes.'],
+                ['Plazas de la convocatoria', 'E3815', 'Nivel 15', 'Tiempo Completo', 'Categoría aspirada', 'Profesor Titular', 'Categoría actual', 'Profesor Asociado', 'Fecha de evaluación', '12 meses', 'Constancias de publicaciones recientes.'],
                 ['Constancia de antigüedad definitiva en PDF', 'al menos un año de servicio ininterrumpido', 'Evaluaciones del desempeño docente en PDF'],
             ],
             'no docente abierta' => [

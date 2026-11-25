@@ -91,6 +91,60 @@ class InconformidadControllerTest extends TestCase
             ->assertSee('Procedente');
     }
 
+    public function test_procedent_appeal_can_only_exercise_a_process_requested_by_the_applicant(): void
+    {
+        Storage::fake('local');
+        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $convocatoria->update([
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'procesos_cerrados' => ['promocion', 'regularizacion'],
+            ],
+        ]);
+        $postulacion = $this->createRejectedPostulacion($applicant, $convocatoria);
+        $postulacion->update([
+            'informacion' => ['procesos_solicitados' => ['promocion', 'regularizacion']],
+        ]);
+        $inconformidad = $this->createInconformidad($postulacion);
+
+        $this->actingAs($reviewer)
+            ->patch(route('dictaminador.inconformidades.resolve', $inconformidad), [
+                'decision' => Inconformidad::STATUS_PROCEDENTE,
+                'comentarios_resolucion' => 'La inconformidad procede.',
+                'proceso_ejercido' => 'compactacion',
+                'documento_resultado' => UploadedFile::fake()->createWithContent(
+                    'resultado-invalido.pdf',
+                    "%PDF-1.4\nResultado\n%%EOF",
+                ),
+            ])
+            ->assertSessionHasErrors('proceso_ejercido');
+
+        $this->assertSame(
+            Postulacion::FINAL_STATUS_NOT_APPROVED,
+            $postulacion->refresh()->resultado_final,
+        );
+        $this->assertSame([], Storage::disk('local')->allFiles('resultados-inconformidad'));
+
+        $this->patch(route('dictaminador.inconformidades.resolve', $inconformidad), [
+            'decision' => Inconformidad::STATUS_PROCEDENTE,
+            'comentarios_resolucion' => 'La inconformidad procede.',
+            'proceso_ejercido' => 'promocion',
+            'documento_resultado' => UploadedFile::fake()->createWithContent(
+                'resultado-valido.pdf',
+                "%PDF-1.4\nResultado\n%%EOF",
+            ),
+        ])
+            ->assertRedirect(route('dictaminador.inconformidades.show', $inconformidad))
+            ->assertSessionHas('status');
+
+        $this->assertSame(
+            'promocion',
+            $postulacion->refresh()->informacion['proceso_ejercido'],
+        );
+    }
+
     public function test_reviewer_can_resolve_an_appeal_as_not_procedent_without_changing_the_result_pdf(): void
     {
         Storage::fake('local');

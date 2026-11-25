@@ -27,6 +27,30 @@
                 </div>
             @endif
 
+            @if ($convocatoria->tipo_concurso === 'Cerrada')
+                @php($selectedProcesses = (array) old('procesos_solicitados', []))
+                <fieldset class="rounded-lg border border-gray-200 p-4">
+                    <legend class="px-2 text-sm font-semibold text-gray-900">Procesos de participación</legend>
+                    <p class="mb-3 text-xs leading-5 text-gray-600">Puedes seleccionar hasta dos procesos disponibles. Solo podrás ejercer uno.</p>
+                    <div class="space-y-2">
+                        @foreach ($convocatoria->availableClosedProcesses() as $process)
+                            <label class="flex items-center gap-2 text-sm text-gray-700">
+                                <input type="checkbox" name="procesos_solicitados[]" value="{{ $process }}"
+                                    @checked(in_array($process, $selectedProcesses, true))
+                                    class="rounded border-gray-300 text-rose-900 focus:ring-rose-900">
+                                <span>{{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] }}</span>
+                            </label>
+                        @endforeach
+                    </div>
+                    @foreach ($errors->get('procesos_solicitados') as $error)
+                        <p role="alert" class="mt-2 text-sm text-red-700">{{ $error }}</p>
+                    @endforeach
+                    @foreach ($errors->get('procesos_solicitados.*') as $error)
+                        <p role="alert" class="mt-2 text-sm text-red-700">{{ $error }}</p>
+                    @endforeach
+                </fieldset>
+            @endif
+
             <section class="space-y-3">
                 <h2 class="text-base font-bold text-gray-900">Documentos solicitados</h2>
 

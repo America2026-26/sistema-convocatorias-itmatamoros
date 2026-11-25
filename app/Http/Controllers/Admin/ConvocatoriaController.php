@@ -242,6 +242,7 @@ class ConvocatoriaController extends Controller
                 ),
             ],
             [
+                'detalles.plazas_seleccionadas.max' => 'Cada convocatoria corresponde a un solo perfil de puesto y sus condiciones. Crea una convocatoria distinta para cada perfil o condición diferente.',
                 'detalles.plazas_seleccionadas.*.not_in' => 'La plaza seleccionada (:input) ya está asignada a otra convocatoria vigente.',
             ],
         );
@@ -284,7 +285,11 @@ class ConvocatoriaController extends Controller
                 ['No docente', 'Cerrada'] => $details['categoria_vacante'],
             },
             'plaza_disponible' => (string) ($details['plazas_disponibles'] ?? 'No especificada'),
-            'jornada_horario' => $details['jornada_horario'] ?? 'No especificada',
+            'jornada_horario' => match ([$classification['tipo_personal'], $classification['tipo_concurso']]) {
+                ['Docente', 'Abierta'] => 'Días: '.$details['jornada_dias'].'; horario: '.$details['horario_laboral'],
+                ['Docente', 'Cerrada'] => $details['horas'].' horas',
+                default => $details['jornada_horario'] ?? 'No especificada',
+            },
             'salario' => $details['salario'] ?? null,
             'detalles_especificos' => $details,
         ];
@@ -298,10 +303,18 @@ class ConvocatoriaController extends Controller
         string $tipoConcurso,
         array $reservedPlazaCodes,
     ): array {
+        $docenteHeaderRules = [
+            'numero_convocatoria' => ['required', 'string', 'max:50'],
+            'lugar_emision' => ['required', 'string', 'max:255'],
+            'fecha_emision' => ['required', 'date'],
+            'instituto' => ['required', 'string', 'max:255'],
+        ];
+
         return match ([$tipoPersonal, $tipoConcurso]) {
             ['Docente', 'Abierta'] => [
+                ...$docenteHeaderRules,
                 'categoria_nivel' => ['required', 'string', 'max:150'],
-                'plazas_seleccionadas' => ['required', 'array', 'min:1'],
+                'plazas_seleccionadas' => ['required', 'array', 'min:1', 'max:1'],
                 'plazas_seleccionadas.*' => [
                     'required',
                     'string',
@@ -310,18 +323,36 @@ class ConvocatoriaController extends Controller
                     Rule::notIn($reservedPlazaCodes),
                 ],
                 'plazas_disponibles' => ['required', 'integer', 'min:1', 'max:999999'],
-                'jornada_horario' => ['required', 'string', 'max:150'],
+                'jornada_dias' => ['required', 'string', 'max:150'],
+                'horario_laboral' => ['required', 'string', 'max:150'],
                 'salario' => ['required', 'numeric', 'min:0', 'max:9999999999'],
+                'area_conocimiento' => ['required', Rule::in(Convocatoria::KNOWLEDGE_AREAS)],
                 'area_materia' => ['required', 'string', 'max:255'],
+                'asignaturas' => ['required', 'array', 'min:1', 'max:3'],
+                'asignaturas.*' => ['required', 'string', 'max:255'],
+                'adscripcion' => ['required', 'string', 'max:255'],
+                'departamento_adscripcion' => ['required', 'string', 'max:255'],
                 'perfil_academico' => ['required', 'string', 'max:5000'],
+                'requisitos_reglamentarios' => ['required', 'string', 'max:5000'],
+                'fecha_evaluacion' => ['required', 'date'],
+                'hora_evaluacion' => ['required', 'date_format:H:i'],
+                'lugar_evaluacion' => ['required', 'string', 'max:255'],
                 'pruebas_evaluacion' => ['required', 'array', 'min:1'],
                 'pruebas_evaluacion.*' => ['required', Rule::in(Convocatoria::EVALUATION_TESTS)],
                 'documentacion_obligatoria' => ['required', 'string', 'max:5000'],
             ],
             ['Docente', 'Cerrada'] => [
+                ...$docenteHeaderRules,
+                'procesos_cerrados' => ['required', 'array', 'min:1'],
+                'procesos_cerrados.*' => [
+                    'required',
+                    'string',
+                    'distinct:strict',
+                    Rule::in(array_keys(Convocatoria::CLOSED_PROCESS_TYPES)),
+                ],
                 'categoria_actual' => ['required', 'string', 'max:150'],
                 'categoria_aspirada' => ['required', 'string', 'max:150'],
-                'plazas_seleccionadas' => ['required', 'array', 'min:1'],
+                'plazas_seleccionadas' => ['required', 'array', 'min:1', 'max:1'],
                 'plazas_seleccionadas.*' => [
                     'required',
                     'string',
@@ -329,7 +360,14 @@ class ConvocatoriaController extends Controller
                     Rule::in(array_keys(Convocatoria::TEACHING_POSITIONS)),
                     Rule::notIn($reservedPlazaCodes),
                 ],
+                'plazas_disponibles' => ['required', 'integer', 'min:1', 'max:999999'],
+                'clave_presupuestal' => ['required', 'string', 'max:100'],
+                'descripcion_plaza' => ['required', 'string', 'max:500'],
+                'salario' => ['required', 'numeric', 'min:0', 'max:9999999999'],
+                'horas' => ['required', 'string', 'max:50'],
                 'fecha_evaluacion' => ['required', 'date'],
+                'hora_evaluacion' => ['required', 'date_format:H:i'],
+                'lugar_evaluacion' => ['required', 'string', 'max:255'],
                 'antiguedad_minima_meses' => ['required', 'integer', 'min:12', 'max:1200'],
                 'constancias_merito' => ['required', 'string', 'max:5000'],
                 'comision_dictaminadora' => ['required', 'string', 'max:2000'],

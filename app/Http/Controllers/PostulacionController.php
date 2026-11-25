@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use RuntimeException;
@@ -127,6 +128,7 @@ class PostulacionController extends Controller
         $rules = [
             'informacion' => ['nullable', 'string', 'max:10000'],
             'documentos' => ['nullable', 'array:'.implode(',', array_keys($requirements))],
+            ...$this->closedProcessSelectionRules($convocatoria),
         ];
 
         foreach (array_keys($requirements) as $key) {
@@ -139,6 +141,9 @@ class PostulacionController extends Controller
             fn (string $key): bool => ($data['documentos'][$key] ?? null) instanceof UploadedFile,
         ));
         $information = $data['informacion'] ?? null;
+        $selectedProcesses = $data['procesos_solicitados']
+            ?? data_get($postulacion->informacion, 'procesos_solicitados', []);
+        $processesUpdated = $selectedProcesses !== data_get($postulacion->informacion, 'procesos_solicitados', []);
         $storedDocuments = [];
         $oldDocuments = [];
         $uploadedPaths = [];
@@ -169,6 +174,8 @@ class PostulacionController extends Controller
                 $requirements,
                 $replacementKeys,
                 $information,
+                $selectedProcesses,
+                $processesUpdated,
                 $uploadedPaths,
                 &$oldDocuments,
             ): Postulacion {
@@ -193,7 +200,11 @@ class PostulacionController extends Controller
                     ]);
                 }
 
-                if ($replacementKeys === [] && $information === data_get($postulacion->informacion, 'texto')) {
+                if (
+                    $replacementKeys === []
+                    && $information === data_get($postulacion->informacion, 'texto')
+                    && ! $processesUpdated
+                ) {
                     throw ValidationException::withMessages([
                         'expediente' => 'Actualiza al menos un documento o la información adicional antes de reenviar.',
                     ]);
@@ -245,6 +256,9 @@ class PostulacionController extends Controller
                     'informacion' => [
                         'texto' => $information,
                         'perfil' => data_get($postulacion->informacion, 'perfil', []),
+                        ...($convocatoria->tipo_concurso === 'Cerrada'
+                            ? ['procesos_solicitados' => $selectedProcesses]
+                            : []),
                     ],
                     'revisado_por' => null,
                     'revisado_en' => null,
@@ -262,6 +276,7 @@ class PostulacionController extends Controller
                     'convocatoria_id' => $postulacion->convocatoria_id,
                     'replaced_documents' => $replacedDocumentKeys,
                     'information_updated' => $informationUpdated,
+                    'processes_updated' => $processesUpdated,
                 ]);
 
                 $postulacion->load(['user', 'convocatoria']);
@@ -340,6 +355,7 @@ class PostulacionController extends Controller
         $rules = [
             'informacion' => ['nullable', 'string', 'max:10000'],
             'documentos' => ['required', 'array:'.implode(',', array_keys($requirements))],
+            ...$this->closedProcessSelectionRules($convocatoria),
         ];
 
         foreach (array_keys($requirements) as $key) {
@@ -350,6 +366,7 @@ class PostulacionController extends Controller
         $storedDocuments = [];
         $uploadedDocuments = [];
         $information = $data['informacion'] ?? null;
+        $selectedProcesses = $data['procesos_solicitados'] ?? [];
 
         try {
             foreach (array_keys($requirements) as $key) {
@@ -370,6 +387,7 @@ class PostulacionController extends Controller
                 $requirements,
                 $uploadedDocuments,
                 $information,
+                $selectedProcesses,
             ): Postulacion {
                 $convocatoria = Convocatoria::query()
                     ->lockForUpdate()
@@ -405,6 +423,9 @@ class PostulacionController extends Controller
                             'email',
                             'tipo_usuario',
                         ]),
+                        ...($convocatoria->tipo_concurso === 'Cerrada'
+                            ? ['procesos_solicitados' => $selectedProcesses]
+                            : []),
                     ],
                 ]);
 
@@ -476,6 +497,26 @@ class PostulacionController extends Controller
         }
 
         return $path;
+    }
+
+    /**
+     * @return array<string, array<mixed>>
+     */
+    private function closedProcessSelectionRules(Convocatoria $convocatoria): array
+    {
+        if ($convocatoria->tipo_concurso !== 'Cerrada') {
+            return [];
+        }
+
+        return [
+            'procesos_solicitados' => ['required', 'array', 'min:1', 'max:2'],
+            'procesos_solicitados.*' => [
+                'required',
+                'string',
+                'distinct:strict',
+                Rule::in($convocatoria->availableClosedProcesses()),
+            ],
+        ];
     }
 
     public function document(

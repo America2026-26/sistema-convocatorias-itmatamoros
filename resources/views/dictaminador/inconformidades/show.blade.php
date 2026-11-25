@@ -99,6 +99,20 @@
                                 </label>
                             </div>
                         </fieldset>
+                        @if ($postulacion->convocatoria->tipo_concurso === 'Cerrada' && data_get($postulacion->informacion, 'procesos_solicitados'))
+                            <label class="block text-sm font-medium text-gray-700">
+                                Proceso que se ejercerá si la inconformidad es procedente
+                                <select name="proceso_ejercido" class="mt-1 block w-full rounded-lg border-gray-300 text-sm focus:border-rose-800 focus:ring-rose-800">
+                                    <option value="">Selecciona un proceso</option>
+                                    @foreach ((array) data_get($postulacion->informacion, 'procesos_solicitados', []) as $process)
+                                        <option value="{{ $process }}" @selected(old('proceso_ejercido') === $process)>
+                                            {{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] ?? $process }}
+                                        </option>
+                                    @endforeach
+                                </select>
+                                <span class="mt-1 block text-xs text-gray-500">Obligatorio si se aprueba el expediente.</span>
+                            </label>
+                        @endif
                         <label class="block text-sm font-medium text-gray-700">
                             Respuesta para el aspirante
                             <textarea name="comentarios_resolucion" rows="4" maxlength="10000" required

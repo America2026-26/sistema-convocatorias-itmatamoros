@@ -31,10 +31,26 @@ class Convocatoria extends Model
     ];
 
     public const EVALUATION_TESTS = [
-        'Crítica escrita de programas',
-        'Exposición oral o didáctica',
-        'Interrogatorio',
-        'Proyecto de investigación',
+        'Crítica escrita del programa de estudios o investigación',
+        'Exposición escrita de tema (máximo 20 cuartillas)',
+        'Exposición oral de los puntos anteriores',
+        'Interrogatorio sobre la materia',
+        'Prueba didáctica (con al menos 48 horas de anticipación)',
+        'Formulación de un proyecto de investigación',
+        'Desarrollo de prácticas correspondientes',
+    ];
+
+    public const KNOWLEDGE_AREAS = [
+        'Ciencias de la Salud',
+        'Ciencias Económico-Administrativas',
+        'Ciencias Exactas e Ingenierías',
+        'Ciencias Sociales y Humanidades',
+    ];
+
+    public const CLOSED_PROCESS_TYPES = [
+        'promocion' => 'Promoción',
+        'compactacion' => 'Compactación',
+        'regularizacion' => 'Regularización',
     ];
 
     protected $fillable = [
@@ -101,9 +117,7 @@ class Convocatoria extends Model
 
         $deadline = $this->fecha_publicacion->copy()->startOfDay();
 
-        return $this->tipo_personal === 'Docente'
-            ? $deadline->addDays(60)
-            : $deadline->addWeekdays(60);
+        return $deadline->addDays(60);
     }
 
     public function isVisibleToReviewer(): bool
@@ -124,26 +138,35 @@ class Convocatoria extends Model
 
     public function reviewerDeadlineUnit(): string
     {
-        return $this->tipo_personal === 'Docente' ? 'días naturales' : 'días hábiles';
+        return 'días naturales';
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function availableClosedProcesses(): array
+    {
+        $processes = $this->detalles_especificos['procesos_cerrados'] ?? null;
+
+        if (! is_array($processes) || $processes === []) {
+            return array_keys(self::CLOSED_PROCESS_TYPES);
+        }
+
+        return array_values(array_filter(
+            $processes,
+            static fn (mixed $process): bool => is_string($process)
+                && array_key_exists($process, self::CLOSED_PROCESS_TYPES),
+        ));
     }
 
     public function scopeVisibleToReviewer(Builder $query): Builder
     {
         $naturalCutoff = today()->subDays(60)->toDateString();
-        $businessCutoff = today()->subWeekdays(60)->toDateString();
 
         return $query
             ->whereNotNull('fecha_publicacion')
             ->where('estatus', '<>', 'Borrador')
-            ->where(function (Builder $query) use ($naturalCutoff, $businessCutoff): void {
-                $query->where(function (Builder $query) use ($naturalCutoff): void {
-                    $query->where('tipo_personal', 'Docente')
-                        ->whereDate('fecha_publicacion', '>=', $naturalCutoff);
-                })->orWhere(function (Builder $query) use ($businessCutoff): void {
-                    $query->where('tipo_personal', 'No docente')
-                        ->whereDate('fecha_publicacion', '>=', $businessCutoff);
-                });
-            });
+            ->whereDate('fecha_publicacion', '>=', $naturalCutoff);
     }
 
     /**

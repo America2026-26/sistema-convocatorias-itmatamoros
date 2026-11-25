@@ -111,6 +111,8 @@ Route::get('/convocatorias', function (Request $request) {
 })->name('home');
 Route::get('/convocatorias/{convocatoria}', [ConvocatoriaPublicController::class, 'show'])
     ->name('convocatorias.show');
+Route::get('/convocatorias/{convocatoria}/pdf', [ConvocatoriaPublicController::class, 'downloadPdf'])
+    ->name('convocatorias.pdf');
 
 Route::get('/login', [AuthenticatedSessionController::class, 'create'])
     ->middleware('guest')
