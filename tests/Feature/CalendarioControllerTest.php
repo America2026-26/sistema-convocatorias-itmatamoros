@@ -81,6 +81,28 @@ class CalendarioControllerTest extends TestCase
             ->assertRedirect(route('login'));
     }
 
+    public function test_only_admin_can_manage_events_while_other_users_can_view_them(): void
+    {
+        $event = CalendarioEvento::factory()->create([
+            'titulo' => 'Evento visible para todos los usuarios',
+            'fecha' => today()->addDay()->toDateString(),
+        ]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->get(route('calendario.institucional'))
+            ->assertOk()
+            ->assertSee('data-calendar-form', false)
+            ->assertSeeText($event->titulo);
+
+        foreach ([User::ROLE_REVIEWER, User::ROLE_USER] as $role) {
+            $this->actingAs(User::factory()->create(['role' => $role]))
+                ->get(route('calendario.institucional'))
+                ->assertOk()
+                ->assertDontSee('data-calendar-form', false)
+                ->assertSeeText($event->titulo);
+        }
+    }
+
     public function test_calendar_escapes_event_titles(): void
     {
         $user = User::factory()->create();

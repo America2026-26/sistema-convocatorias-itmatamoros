@@ -179,6 +179,20 @@ class ConvocatoriaPublicControllerTest extends TestCase
             ->assertDontSee('name="documentos[', false);
     }
 
+    public function test_draft_convocatorias_cannot_be_viewed_through_the_public_detail_route(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'estatus' => 'Borrador',
+        ]);
+
+        $this->get(route('convocatorias.show', $convocatoria))
+            ->assertNotFound();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_USER]))
+            ->get(route('convocatorias.show', $convocatoria))
+            ->assertNotFound();
+    }
+
     public function test_applicant_sees_submitted_convocatorias_as_applied_and_can_open_the_expedient(): void
     {
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);

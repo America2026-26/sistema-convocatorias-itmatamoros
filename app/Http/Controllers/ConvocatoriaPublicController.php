@@ -10,6 +10,8 @@ class ConvocatoriaPublicController extends Controller
 {
     public function show(Request $request, Convocatoria $convocatoria): View
     {
+        abort_if($convocatoria->estatus === 'Borrador', 404);
+
         $postulacionExistente = $request->user()?->role === 'usuario'
             ? $convocatoria->postulaciones()
                 ->where('user_id', $request->user()->id)

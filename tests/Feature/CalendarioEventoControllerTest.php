@@ -11,55 +11,53 @@ class CalendarioEventoControllerTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_and_reviewer_can_create_update_and_delete_calendar_events(): void
+    public function test_admin_can_create_update_and_delete_calendar_events(): void
     {
         $this->travelTo('2026-11-14 12:00:00');
 
         $calendarUrl = route('calendario.institucional', ['mes' => '2026-11']);
 
-        foreach ([User::ROLE_ADMIN, User::ROLE_REVIEWER] as $index => $role) {
-            $user = User::factory()->create(['role' => $role]);
-            $title = 'Evento '.$index + 1;
+        $user = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $title = 'Evento de administrador';
 
-            $this->actingAs($user)
-                ->from($calendarUrl)
-                ->post(route('calendario.eventos.store'), [
-                    'titulo' => $title,
-                    'fecha' => '2026-11-20',
-                    'descripcion' => 'Descripción inicial',
-                    'mes' => '2026-11',
-                ])
-                ->assertRedirect($calendarUrl);
-
-            $event = CalendarioEvento::query()->where('titulo', $title)->firstOrFail();
-            $this->assertDatabaseHas('calendario_eventos', [
-                'id' => $event->id,
+        $this->actingAs($user)
+            ->from($calendarUrl)
+            ->post(route('calendario.eventos.store'), [
+                'titulo' => $title,
+                'fecha' => '2026-11-20',
                 'descripcion' => 'Descripción inicial',
-            ]);
-            $this->assertSame('2026-11-20', $event->fecha->toDateString());
+                'mes' => '2026-11',
+            ])
+            ->assertRedirect($calendarUrl);
 
-            $this->from($calendarUrl)
-                ->patch(route('calendario.eventos.update', $event), [
-                    'titulo' => $title.' actualizado',
-                    'fecha' => '2026-11-21',
-                    'descripcion' => 'Descripción actualizada',
-                    'mes' => '2026-11',
-                ])
-                ->assertRedirect($calendarUrl);
+        $event = CalendarioEvento::query()->where('titulo', $title)->firstOrFail();
+        $this->assertDatabaseHas('calendario_eventos', [
+            'id' => $event->id,
+            'descripcion' => 'Descripción inicial',
+        ]);
+        $this->assertSame('2026-11-20', $event->fecha->toDateString());
 
-            $this->assertDatabaseHas('calendario_eventos', [
-                'id' => $event->id,
+        $this->from($calendarUrl)
+            ->patch(route('calendario.eventos.update', $event), [
                 'titulo' => $title.' actualizado',
+                'fecha' => '2026-11-21',
                 'descripcion' => 'Descripción actualizada',
-            ]);
-            $this->assertSame('2026-11-21', $event->refresh()->fecha->toDateString());
+                'mes' => '2026-11',
+            ])
+            ->assertRedirect($calendarUrl);
 
-            $this->from($calendarUrl)
-                ->delete(route('calendario.eventos.destroy', $event), ['mes' => '2026-11'])
-                ->assertRedirect($calendarUrl);
+        $this->assertDatabaseHas('calendario_eventos', [
+            'id' => $event->id,
+            'titulo' => $title.' actualizado',
+            'descripcion' => 'Descripción actualizada',
+        ]);
+        $this->assertSame('2026-11-21', $event->refresh()->fecha->toDateString());
 
-            $this->assertDatabaseMissing('calendario_eventos', ['id' => $event->id]);
-        }
+        $this->from($calendarUrl)
+            ->delete(route('calendario.eventos.destroy', $event), ['mes' => '2026-11'])
+            ->assertRedirect($calendarUrl);
+
+        $this->assertDatabaseMissing('calendario_eventos', ['id' => $event->id]);
     }
 
     public function test_event_mutations_support_json_requests_without_redirects(): void
@@ -119,30 +117,33 @@ class CalendarioEventoControllerTest extends TestCase
         $this->assertDatabaseCount('calendario_eventos', 0);
     }
 
-    public function test_applicant_cannot_create_update_or_delete_calendar_events(): void
+    public function test_non_admin_cannot_create_update_or_delete_calendar_events(): void
     {
         $calendarUrl = route('calendario.institucional');
-        $user = User::factory()->create(['role' => User::ROLE_USER]);
         $event = CalendarioEvento::factory()->create([
             'titulo' => 'Evento protegido',
             'fecha' => today()->addDay()->toDateString(),
         ]);
 
-        $this->actingAs($user)
-            ->from($calendarUrl)
-            ->post(route('calendario.eventos.store'), [
-                'titulo' => 'Evento no autorizado',
+        foreach ([User::ROLE_REVIEWER, User::ROLE_USER] as $role) {
+            $user = User::factory()->create(['role' => $role]);
+
+            $this->actingAs($user)
+                ->from($calendarUrl)
+                ->post(route('calendario.eventos.store'), [
+                    'titulo' => 'Evento no autorizado',
+                    'fecha' => today()->addDays(2)->toDateString(),
+                ])
+                ->assertForbidden();
+
+            $this->patch(route('calendario.eventos.update', $event), [
+                'titulo' => 'Evento alterado',
                 'fecha' => today()->addDays(2)->toDateString(),
-            ])
-            ->assertForbidden();
+            ])->assertForbidden();
 
-        $this->patch(route('calendario.eventos.update', $event), [
-            'titulo' => 'Evento alterado',
-            'fecha' => today()->addDays(2)->toDateString(),
-        ])->assertForbidden();
-
-        $this->delete(route('calendario.eventos.destroy', $event))
-            ->assertForbidden();
+            $this->delete(route('calendario.eventos.destroy', $event))
+                ->assertForbidden();
+        }
 
         $this->assertDatabaseCount('calendario_eventos', 1);
         $this->assertDatabaseHas('calendario_eventos', [

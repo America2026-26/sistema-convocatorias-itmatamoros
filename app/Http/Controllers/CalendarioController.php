@@ -76,7 +76,6 @@ class CalendarioController extends Controller
     {
         $user = $request->user();
 
-        return $user instanceof User
-            && \in_array($user->role, [User::ROLE_ADMIN], true);
+        return $user instanceof User && $user->role === User::ROLE_ADMIN;
     }
 }
