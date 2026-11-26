@@ -48,6 +48,14 @@
                             </svg>
                             <span>Expedientes</span>
                         </a>
+                        <a href="{{ route('admin.inconformidades.index') }}"
+                            class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
+                            <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                                <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
+                                <path d="M8 9h8m-8 3h5" stroke-width="1.8" stroke-linecap="round" />
+                            </svg>
+                            <span>Inconformidades</span>
+                        </a>
                         <a href="{{ route('admin.audit-logs.index') }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -81,6 +89,14 @@
                                 <path d="m8.5 12 2.3 2.3 4.7-5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
                             </svg>
                             <span>Segundo filtro</span>
+                        </a>
+                        <a href="{{ route('dictaminador.inconformidades.index') }}"
+                            class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
+                            <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                                <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
+                                <path d="M8 9h8m-8 3h5" stroke-width="1.8" stroke-linecap="round" />
+                            </svg>
+                            <span>Inconformidades</span>
                         </a>
                     @else
                         <a href="{{ route('home') }}#convocatorias" data-applicant-convocatorias-link
@@ -363,6 +379,14 @@
                     </svg>
                     <span>Expedientes</span>
                 </a>
+                <a href="{{ route('admin.inconformidades.index') }}"
+                    class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
+                    <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                        <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
+                        <path d="M8 9h8m-8 3h5" stroke-width="1.8" stroke-linecap="round" />
+                    </svg>
+                    <span>Inconformidades</span>
+                </a>
                 <a href="{{ route('admin.audit-logs.index') }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -395,6 +419,14 @@
                         <path d="m8.5 12 2.3 2.3 4.7-5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                     <span>Segundo filtro</span>
+                </a>
+                <a href="{{ route('dictaminador.inconformidades.index') }}"
+                    class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
+                    <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                        <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
+                        <path d="M8 9h8m-8 3h5" stroke-width="1.8" stroke-linecap="round" />
+                    </svg>
+                    <span>Inconformidades</span>
                 </a>
             @else
                 <a href="{{ route('home') }}#convocatorias" data-applicant-convocatorias-link

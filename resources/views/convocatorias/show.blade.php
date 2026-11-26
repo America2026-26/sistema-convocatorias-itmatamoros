@@ -3,7 +3,9 @@
 @section('title', $convocatoria->titulo.' - Convocatorias ITM')
 
 @section('content')
-    <section class="mx-auto w-full max-w-[96rem] space-y-5 px-4 py-6 sm:px-6 lg:px-8 xl:px-10">
+    @php($details = $convocatoria->detalles_especificos ?? [])
+
+    <section class="mx-auto w-full max-w-5xl space-y-5 px-4 py-6 sm:px-6 lg:px-8">
         <div class="flex flex-wrap items-center gap-3">
             <x-back-button href="{{ route('home') }}#convocatorias" label="Volver a convocatorias" />
             <p class="text-sm font-medium text-slate-500">Bases de la convocatoria</p>
@@ -20,51 +22,78 @@
             </p>
         @endif
 
-        <article class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
-            @php($isActive = $convocatoria->estatus === 'Activa')
-            <header class="relative overflow-hidden bg-gradient-to-br from-rose-950 via-rose-900 to-rose-800 px-5 py-7 text-white sm:px-8 sm:py-9 lg:px-10">
-                <span aria-hidden="true" class="pointer-events-none absolute -right-20 -top-32 h-80 w-80 rounded-full border border-white/10"></span>
-                <span aria-hidden="true" class="pointer-events-none absolute -bottom-40 right-1/4 h-64 w-64 rounded-full border border-white/10"></span>
-                <div class="relative">
-                    <div class="flex flex-wrap gap-2">
-                        <span class="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold">
-                            Personal {{ $convocatoria->tipo_personal }}
+        <article class="overflow-hidden border border-slate-300 bg-white shadow-lg shadow-slate-900/5">
+            <header class="border-b-[3px] border-rose-900 px-5 py-7 text-center sm:px-8">
+                <p class="text-xs font-bold uppercase tracking-[0.16em] text-rose-900 sm:text-sm">
+                    Sistema de Convocatorias · {{ $details['instituto'] ?? 'Instituto Tecnológico' }}
+                </p>
+                <p class="mt-2 text-[11px] font-semibold uppercase tracking-wide text-amber-800 sm:text-xs">
+                    Información oficial para las personas aspirantes
+                </p>
+                <h1 class="mt-5 text-lg font-bold uppercase leading-snug text-slate-900 sm:text-2xl">
+                    Convocatoria {{ strtolower($convocatoria->tipo_concurso) }}
+                    {{ $convocatoria->tipo_concurso === 'Abierta' ? '· Necesidades académicas' : '· Promoción, compactación y regularización' }}
+                </h1>
+                <p class="mt-2 break-words text-base font-semibold text-slate-700 sm:text-lg">
+                    {{ $convocatoria->titulo }}
+                </p>
+                <div class="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs">
+                    <span class="border border-slate-300 bg-slate-100 px-3 py-1 font-semibold text-slate-700">
+                        Personal {{ $convocatoria->tipo_personal }}
+                    </span>
+                    <span @class([
+                        'px-3 py-1 font-semibold',
+                        'bg-emerald-100 text-emerald-900' => $convocatoria->estatus === 'Activa',
+                        'bg-slate-200 text-slate-700' => $convocatoria->estatus !== 'Activa',
+                    ])>
+                        {{ $convocatoria->estatus }}
+                    </span>
+                    @if ($convocatoria->categoria_nivel)
+                        <span class="border border-slate-300 bg-white px-3 py-1 font-medium text-slate-700">
+                            {{ $convocatoria->categoria_nivel }}
                         </span>
-                        <span @class([
-                            'rounded-full px-3 py-1 text-xs font-semibold',
-                            'bg-emerald-100 text-emerald-900' => $isActive,
-                            'bg-white/15 text-white' => ! $isActive,
-                        ])>
-                            {{ $convocatoria->estatus }}
-                        </span>
-                    </div>
-                    <h1 class="mt-4 max-w-5xl break-words text-3xl font-bold tracking-tight sm:text-4xl lg:text-5xl">
-                        {{ $convocatoria->titulo }}
-                    </h1>
-                    <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-rose-100 sm:text-base">
-                        <span>{{ $convocatoria->tipo_concurso }}</span>
-                        @if ($convocatoria->categoria_nivel)
-                            <span aria-hidden="true" class="text-white/50">•</span>
-                            <span>{{ $convocatoria->categoria_nivel }}</span>
-                        @endif
-                    </div>
+                    @endif
                 </div>
             </header>
 
-            <div class="space-y-8 p-4 sm:p-6 lg:p-8 xl:p-10">
-                @include('convocatorias._details', ['convocatoria' => $convocatoria])
+            <dl class="grid grid-cols-1 divide-y divide-slate-200 bg-slate-50 text-sm sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                <div class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3 px-4 py-3 sm:border-b sm:border-slate-200">
+                    <dt class="font-bold text-slate-700">Número</dt>
+                    <dd class="break-words text-slate-600">{{ $details['numero_convocatoria'] ?? 'Pendiente de asignar' }}</dd>
+                </div>
+                <div class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3 px-4 py-3 sm:border-b sm:border-slate-200">
+                    <dt class="font-bold text-slate-700">Lugar y fecha</dt>
+                    <dd class="break-words text-slate-600">
+                        {{ $details['lugar_emision'] ?? 'Pendiente' }},
+                        {{ isset($details['fecha_emision']) ? \Carbon\Carbon::parse($details['fecha_emision'])->format('d/m/Y') : 'Pendiente' }}
+                    </dd>
+                </div>
+                <div class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3 px-4 py-3">
+                    <dt class="font-bold text-slate-700">Instituto o centro</dt>
+                    <dd class="break-words text-slate-600">{{ $details['instituto'] ?? 'Pendiente' }}</dd>
+                </div>
+                <div class="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-3 px-4 py-3 sm:border-l sm:border-slate-200">
+                    <dt class="font-bold text-slate-700">Recepción</dt>
+                    <dd class="text-slate-600">
+                        {{ $convocatoria->fecha_inicio->format('d/m/Y') }} al {{ $convocatoria->fecha_fin->format('d/m/Y') }}
+                    </dd>
+                </div>
+            </dl>
 
-                <footer class="flex flex-col gap-4 border-t border-slate-200 pt-6 lg:flex-row lg:items-center lg:justify-between">
+            <div class="space-y-6 p-4 sm:p-6 lg:p-8">
+                @include('convocatorias._details', ['convocatoria' => $convocatoria, 'printLike' => true])
+
+                <footer class="flex flex-col gap-4 border-t border-slate-300 pt-5 sm:flex-row sm:items-center sm:justify-between">
                     <div class="min-w-0">
                         @if ($postulacionExistente)
-                            <p class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+                            <p class="border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
                                 Ya enviaste una postulación a esta convocatoria.
                                 <a href="{{ route('postulaciones.show', $postulacionExistente) }}" class="font-semibold underline">Ver expediente enviado</a>
                             </p>
                         @elseif (! $convocatoria->isOpen())
-                            <p class="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">Esta convocatoria no está recibiendo postulaciones actualmente.</p>
+                            <p class="border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">Esta convocatoria no está recibiendo postulaciones actualmente.</p>
                         @elseif (auth()->check() && auth()->user()->role === \App\Models\User::ROLE_USER)
-                            <a href="{{ route('postulaciones.create', $convocatoria) }}" class="inline-flex w-full justify-center rounded-lg bg-rose-900 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-800 focus:ring-offset-2 sm:w-auto">Postularme</a>
+                            <a href="{{ route('postulaciones.create', $convocatoria) }}" class="inline-flex w-full justify-center rounded-md bg-rose-900 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-800 focus:ring-offset-2 sm:w-auto">Postularme</a>
                         @elseif (! auth()->check())
                             <p class="text-sm text-slate-600">
                                 <a href="{{ route('login') }}" class="font-semibold text-rose-900 hover:underline">Inicia sesión</a>
@@ -77,7 +106,7 @@
 
                     @if ($convocatoria->tipo_personal === 'Docente')
                         <a href="{{ route('convocatorias.pdf', $convocatoria) }}"
-                            class="inline-flex w-full shrink-0 items-center justify-center rounded-lg border border-rose-900 px-4 py-2.5 text-sm font-semibold text-rose-900 transition hover:bg-rose-50 focus:outline-none focus:ring-2 focus:ring-rose-800 focus:ring-offset-2 sm:w-auto">
+                            class="inline-flex w-full shrink-0 items-center justify-center border border-rose-900 px-4 py-2.5 text-sm font-semibold text-rose-900 transition hover:bg-rose-50 focus:outline-none focus:ring-2 focus:ring-rose-800 focus:ring-offset-2 sm:w-auto">
                             Descargar borrador PDF
                         </a>
                     @endif

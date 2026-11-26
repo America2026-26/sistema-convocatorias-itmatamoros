@@ -94,6 +94,24 @@ class Convocatoria extends Model
         return $this->hasMany(Postulacion::class);
     }
 
+    public function availablePositionsCount(): int
+    {
+        $configuredCount = filter_var(
+            data_get($this->detalles_especificos, 'plazas_disponibles'),
+            FILTER_VALIDATE_INT,
+        );
+
+        if ($configuredCount !== false) {
+            return max(0, $configuredCount);
+        }
+
+        if (preg_match('/^\s*(-?\d+)/', (string) $this->plaza_disponible, $matches) === 1) {
+            return max(0, (int) $matches[1]);
+        }
+
+        return 1;
+    }
+
     public function isOpen(): bool
     {
         return $this->estatus === 'Activa'

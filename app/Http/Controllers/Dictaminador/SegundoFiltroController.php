@@ -7,6 +7,7 @@ use App\Models\AuditLog;
 use App\Models\Convocatoria;
 use App\Models\Postulacion;
 use App\Notifications\PostulacionActualizada;
+use App\Services\OneDriveDocumentStorage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,6 +20,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 class SegundoFiltroController extends Controller
@@ -42,8 +44,30 @@ class SegundoFiltroController extends Controller
             ->orderByDesc('created_at')
             ->paginate(15);
 
+        $awaitingDefinitiveResults = Postulacion::query()
+            ->where('estatus', Postulacion::STATUS_APPROVED)
+            ->where('resultado_final', Postulacion::FINAL_STATUS_NOT_APPROVED)
+            ->whereNull('resultado_definitivo_en')
+            ->whereNotNull('resultado_revisado_en')
+            ->whereDate(
+                'resultado_revisado_en',
+                '<',
+                today()->subDays(Postulacion::INCONFORMITY_PERIOD_DAYS)->toDateString(),
+            )
+            ->whereDoesntHave('inconformidad')
+            ->whereHas('convocatoria', fn (Builder $query) => $query
+                ->visibleToReviewer()
+                ->where(function (Builder $query): void {
+                    $query->where('estatus', 'Cerrada')
+                        ->orWhereDate('fecha_fin', '<', today());
+                }))
+            ->with('convocatoria:id,titulo')
+            ->orderBy('resultado_revisado_en')
+            ->paginate(15, ['*'], 'definitiveResultsPage');
+
         return view('dictaminador.segundo-filtro.index', [
             'convocatorias' => $convocatorias,
+            'awaitingDefinitiveResults' => $awaitingDefinitiveResults,
         ]);
     }
 
@@ -70,15 +94,37 @@ class SegundoFiltroController extends Controller
         $postulacion->load('convocatoria');
         abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
         abort_unless($postulacion->convocatoria->isClosed(), 403);
-        abort_unless(
+        $awaitingDefinitiveResult = $postulacion->awaitsDefinitiveResult();
+        abort_unless($awaitingDefinitiveResult || (
             $postulacion->estatus === Postulacion::STATUS_APPROVED
-                && $postulacion->resultado_final === null,
-            404,
-        );
+            && $postulacion->resultado_final === null
+        ), 404);
 
         return view('dictaminador.segundo-filtro.postulacion', [
             'postulacion' => $postulacion->load('documentos'),
+            'awaitingDefinitiveResult' => $awaitingDefinitiveResult,
         ]);
+    }
+
+    public function preliminaryResultDocument(
+        Postulacion $postulacion,
+        OneDriveDocumentStorage $documentStorage,
+    ): Response {
+        $postulacion->loadMissing('convocatoria');
+        abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
+        abort_unless($postulacion->convocatoria->isClosed(), 403);
+        abort_unless(
+            $postulacion->documento_resultado_path
+                && $postulacion->documento_resultado_storage_disk
+                && $postulacion->resultado_final === Postulacion::FINAL_STATUS_NOT_APPROVED,
+            404,
+        );
+
+        return $documentStorage->response(
+            $postulacion->documento_resultado_storage_disk,
+            $postulacion->documento_resultado_path,
+            'dictamen-preliminar-postulacion-'.$postulacion->id.'.pdf',
+        );
     }
 
     public function storeResult(Request $request, Postulacion $postulacion): RedirectResponse
@@ -124,9 +170,39 @@ class SegundoFiltroController extends Controller
             throw $exception;
         }
 
+        $statusMessage = $data['resultado_final'] === Postulacion::FINAL_STATUS_APPROVED
+            ? 'El dictamen definitivo para persona beneficiada quedó registrado y se notificó al aspirante. Está sujeto a la verificación del proceso administrativo ante el Tecnológico Nacional de México.'
+            : 'El dictamen preliminar no favorable quedó registrado y se notificó al aspirante. Puede presentar una inconformidad dentro de los 10 días naturales posteriores a la notificación.';
+
         return redirect()
             ->route('dictaminador.segundo-filtro.show', $postulacion->convocatoria_id)
-            ->with('status', 'El resultado del segundo filtro y su PDF fueron entregados al aspirante.');
+            ->with('status', $statusMessage);
+    }
+
+    public function storeDefinitiveResult(Request $request, Postulacion $postulacion): RedirectResponse
+    {
+        $postulacion->loadMissing('convocatoria');
+        abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
+
+        $data = $request->validate([
+            'documento_resultado' => ['required', 'file', 'mimes:pdf', 'extensions:pdf', 'max:10240'],
+        ]);
+        $path = $this->storePdf(
+            $data['documento_resultado'],
+            'resultado-definitivo-postulacion-'.$postulacion->id.'-'.Str::uuid().'.pdf',
+        );
+
+        try {
+            $this->recordDefinitiveResult($request, $postulacion, $path);
+        } catch (Throwable $exception) {
+            $this->cleanupPdf($path);
+
+            throw $exception;
+        }
+
+        return redirect()
+            ->route('dictaminador.segundo-filtro.index')
+            ->with('status', 'El dictamen definitivo firmado quedó registrado y se notificó al aspirante. El resultado preliminar no se convirtió automáticamente.');
     }
 
     private function recordResult(
@@ -158,16 +234,17 @@ class SegundoFiltroController extends Controller
                 ]);
             }
 
-            if (
-                $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
-                && $convocatoria->postulaciones()
+            if ($resultadoFinal === Postulacion::FINAL_STATUS_APPROVED) {
+                $benefitedCount = $convocatoria->postulaciones()
                     ->where('estatus', Postulacion::STATUS_APPROVED)
                     ->where('resultado_final', Postulacion::FINAL_STATUS_APPROVED)
-                    ->exists()
-            ) {
-                throw ValidationException::withMessages([
-                    'resultado_final' => 'Esta convocatoria ya tiene una postulación aprobada en el segundo filtro.',
-                ]);
+                    ->count();
+
+                if ($benefitedCount >= $convocatoria->availablePositionsCount()) {
+                    throw ValidationException::withMessages([
+                        'resultado_final' => 'La convocatoria ya cubrió todas sus plazas disponibles. No se sustituirá automáticamente a otra persona; la Comisión debe registrar una decisión expresa que respete el cupo.',
+                    ]);
+                }
             }
 
             $this->saveResult($request, $postulacion, $resultadoFinal, $path, $procesoEjercido);
@@ -189,12 +266,25 @@ class SegundoFiltroController extends Controller
             unset($information['proceso_ejercido']);
         }
 
+        $resultedAt = now();
         $postulacion->update([
             'resultado_final' => $resultadoFinal,
             'documento_resultado_path' => $path,
             'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
             'resultado_revisado_por' => $request->user()->id,
-            'resultado_revisado_en' => now(),
+            'resultado_revisado_en' => $resultedAt,
+            'documento_resultado_definitivo_path' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
+                ? $path
+                : null,
+            'documento_resultado_definitivo_storage_disk' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
+                ? Postulacion::DOCUMENT_STORAGE_DISK_LOCAL
+                : null,
+            'resultado_definitivo_revisado_por' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
+                ? $request->user()->id
+                : null,
+            'resultado_definitivo_en' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
+                ? $resultedAt
+                : null,
             'informacion' => $information,
         ]);
 
@@ -205,16 +295,71 @@ class SegundoFiltroController extends Controller
             'postulacion_id' => $postulacion->id,
             'convocatoria_id' => $postulacion->convocatoria_id,
             'resultado_final' => $resultadoFinal,
+            'tipo_dictamen' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
+                ? 'definitivo_beneficiado'
+                : 'preliminar_no_beneficiado',
         ]);
 
         $message = $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
-            ? 'Tu postulación fue aprobada en el segundo filtro.'
-            : 'Tu postulación no fue aprobada en el segundo filtro.';
+            ? 'El dictamen definitivo de la Comisión determina que resultaste beneficiado(a) para ocupar la plaza. Está sujeto a la verificación del proceso administrativo que se realiza ante el Tecnológico Nacional de México.'
+            : 'El dictamen preliminar de la Comisión no resultó favorable: no resultaste beneficiado(a). Puedes presentar una inconformidad ante la Comisión Dictaminadora dentro de los 10 días naturales posteriores a esta notificación.';
 
         $applicant->notify(new PostulacionActualizada(
             $postulacion->load('convocatoria'),
             $message,
         ));
+    }
+
+    private function recordDefinitiveResult(
+        Request $request,
+        Postulacion $postulacion,
+        string $path,
+    ): void {
+        DB::transaction(function () use ($request, $postulacion, $path): void {
+            $convocatoria = Convocatoria::query()
+                ->lockForUpdate()
+                ->findOrFail($postulacion->convocatoria_id);
+            abort_unless($convocatoria->isVisibleToReviewer(), 404);
+            $postulacion = Postulacion::query()
+                ->where('convocatoria_id', $convocatoria->id)
+                ->lockForUpdate()
+                ->findOrFail($postulacion->id);
+
+            if (! $convocatoria->isClosed()) {
+                throw ValidationException::withMessages([
+                    'convocatoria' => 'El dictamen definitivo se registra después del cierre de la convocatoria.',
+                ]);
+            }
+
+            if (! $postulacion->awaitsDefinitiveResult()) {
+                throw ValidationException::withMessages([
+                    'postulacion' => 'Este expediente no está pendiente de dictamen definitivo sin inconformidad.',
+                ]);
+            }
+
+            $finalizedAt = now();
+            $postulacion->update([
+                'documento_resultado_definitivo_path' => $path,
+                'documento_resultado_definitivo_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+                'resultado_definitivo_revisado_por' => $request->user()->id,
+                'resultado_definitivo_en' => $finalizedAt,
+            ]);
+
+            $applicant = $postulacion->user;
+            abort_unless($applicant, 404);
+
+            AuditLog::record('postulacion.definitive_result_recorded', $request->user(), $applicant, [
+                'postulacion_id' => $postulacion->id,
+                'convocatoria_id' => $postulacion->convocatoria_id,
+                'resultado_final' => $postulacion->resultado_final,
+                'tipo_dictamen' => 'definitivo_no_beneficiado_sin_inconformidad',
+            ]);
+
+            $applicant->notify(new PostulacionActualizada(
+                $postulacion->load('convocatoria'),
+                'La Comisión registró el dictamen definitivo firmado para tu expediente. No resultaste beneficiado(a); el dictamen preliminar no se convirtió automáticamente al concluir el plazo de inconformidad.',
+            ));
+        });
     }
 
     private function storePdf(UploadedFile $file, string $filename): string

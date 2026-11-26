@@ -37,20 +37,12 @@
                             <p class="mt-1 text-xs text-gray-500">{{ $convocatoria->postulaciones_count }} postulaciones · {{ $convocatoria->pendientes_count }} pendientes</p>
                         </div>
                         <div class="flex flex-wrap gap-3">
-                            @php
-                                $hasNoPostulaciones = ($convocatoria->postulaciones_count ?? $convocatoria->postulaciones()->count()) === 0;
-                                $isExpired = $convocatoria->fecha_fin < now()->toDateString();
-                            @endphp
-
-                            @if ($hasNoPostulaciones || $isExpired)
-                                <form action="{{ route('dictaminador.convocatorias.destroy', $convocatoria) }}" method="POST" onsubmit="return confirm('¿Eliminar esta convocatoria?')">
-                                    @csrf
-                                    @method('DELETE')
-                                    <button class="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">Eliminar</button>
-                                </form>
+                            @if ($convocatoria->estatus !== 'Borrador')
+                                <a href="{{ route('convocatorias.show', $convocatoria) }}" class="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-900 hover:bg-rose-50">Ver convocatoria</a>
                             @endif
                             
                             
+                            {{--
                             <!-- @if ($convocatoria->postulaciones_count === 0)
                                 <form action="{{ route('dictaminador.convocatorias.destroy', $convocatoria) }}" method="POST" onsubmit="return confirm('¿Eliminar esta convocatoria?')">
                                     @csrf
@@ -58,6 +50,7 @@
                                     <button class="rounded-lg border border-red-200 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50">Eliminar</button>
                                 </form>
                             @endif -->
+                            --}}
                         </div>
                     </div>
                 </article>

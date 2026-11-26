@@ -50,20 +50,62 @@
             @endif
             @if ($postulacion->resultado_final)
                 <div class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4">
-                    <h2 class="font-semibold text-emerald-950">Resultado del segundo filtro</h2>
+                    <h2 class="font-semibold text-emerald-950">
+                        {{ $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED
+                            || $postulacion->resultado_definitivo_en
+                            || $postulacion->inconformidad?->revisado_en
+                            ? 'Dictamen definitivo de la Comisión Dictaminadora'
+                            : 'Dictamen preliminar de la Comisión Dictaminadora' }}
+                    </h2>
                     <p class="mt-1 text-sm text-emerald-900">
-                        {{ $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED ? 'Aprobado' : 'No aprobado' }}
+                        {{ $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED ? 'Resultó beneficiado(a)' : 'No resultó beneficiado(a)' }}
                     </p>
+                    @if ($postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED)
+                        <p class="mt-2 text-sm text-emerald-900">
+                            Este dictamen está sujeto a la verificación del proceso administrativo que se realiza ante el Tecnológico Nacional de México.
+                        </p>
+                    @endif
                     @if (data_get($postulacion->informacion, 'proceso_ejercido'))
                         <p class="mt-2 text-sm text-emerald-900">
                             Proceso ejercido:
                             {{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[data_get($postulacion->informacion, 'proceso_ejercido')] ?? data_get($postulacion->informacion, 'proceso_ejercido') }}
                         </p>
                     @endif
-                    @if ($postulacion->documento_resultado_path)
+                    @if (
+                        $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_NOT_APPROVED
+                        && $postulacion->resultado_definitivo_en
+                        && ! $postulacion->inconformidad
+                    )
+                        <p class="mt-2 text-sm text-emerald-900">
+                            La Comisión registró el dictamen definitivo firmado una vez concluido el plazo de inconformidad sin una solicitud.
+                        </p>
+                    @endif
+                    @if ($postulacion->documento_resultado_definitivo_path && $postulacion->documento_resultado_definitivo_storage_disk)
+                        <a href="{{ route('postulaciones.resultado-definitivo', $postulacion) }}"
+                            class="mt-3 inline-flex rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-900">
+                            Descargar PDF del dictamen definitivo
+                        </a>
+                        @if (
+                            $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_NOT_APPROVED
+                            && $postulacion->documento_resultado_path
+                            && $postulacion->documento_resultado_storage_disk
+                        )
+                            <a href="{{ route('postulaciones.resultado', $postulacion) }}"
+                                class="mt-3 inline-flex rounded-lg border border-emerald-300 bg-white px-4 py-2 text-sm font-semibold text-emerald-950 transition hover:bg-emerald-50">
+                                Consultar PDF del dictamen preliminar
+                            </a>
+                        @endif
+                    @elseif ($postulacion->inconformidad?->documento_resolucion_path)
+                        <a href="{{ route('postulaciones.inconformidades.resolution', $postulacion->inconformidad) }}"
+                            class="mt-3 inline-flex rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-900">
+                            Descargar resolución definitiva firmada
+                        </a>
+                    @elseif ($postulacion->documento_resultado_path)
                         <a href="{{ route('postulaciones.resultado', $postulacion) }}"
                             class="mt-3 inline-flex rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-900">
-                            Descargar PDF del resultado
+                            {{ $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED
+                                ? 'Descargar PDF del dictamen definitivo'
+                                : 'Descargar PDF del dictamen preliminar' }}
                         </a>
                     @endif
                 </div>
@@ -83,9 +125,9 @@
                             'bg-red-100 text-red-900' => $inconformidad->estatus === \App\Models\Inconformidad::STATUS_NO_PROCEDENTE,
                         ])>
                             {{ match ($inconformidad->estatus) {
-                                \App\Models\Inconformidad::STATUS_PENDING => 'Pendiente de segunda revisión',
-                                \App\Models\Inconformidad::STATUS_PROCEDENTE => 'Procedente',
-                                \App\Models\Inconformidad::STATUS_NO_PROCEDENTE => 'No procedente',
+                                \App\Models\Inconformidad::STATUS_PENDING => 'Pendiente de revisión por la Comisión',
+                                \App\Models\Inconformidad::STATUS_PROCEDENTE => 'Dictamen rectificado',
+                                \App\Models\Inconformidad::STATUS_NO_PROCEDENTE => 'Dictamen ratificado',
                                 default => ucfirst($inconformidad->estatus),
                             } }}
                         </span>
@@ -94,11 +136,53 @@
                     @if ($inconformidad->revisado_en)
                         <p class="mt-2 text-xs text-violet-900">Revisada el {{ $inconformidad->revisado_en->format('d/m/Y H:i') }}</p>
                     @endif
+                    @if ($inconformidad->estatus === \App\Models\Inconformidad::STATUS_PENDING)
+                        @php
+                            $resolutionDeadline = $inconformidad->resolutionDeadline($postulacion->convocatoria);
+                            $resolutionDeadlineRule = $inconformidad->resolutionDeadlineRule($postulacion->convocatoria);
+                        @endphp
+                        @if ($resolutionDeadline && $resolutionDeadlineRule)
+                            <p class="mt-2 text-sm text-violet-900">
+                                {{ $resolutionDeadlineRule }} Fecha límite: {{ $resolutionDeadline->format('d/m/Y') }}.
+                            </p>
+                            @if ($inconformidad->isResolutionOverdue($postulacion->convocatoria))
+                                <p role="status" class="mt-1 text-sm font-semibold text-red-800">
+                                    El plazo institucional venció y la inconformidad continúa pendiente de resolución.
+                                </p>
+                            @endif
+                        @else
+                            <p role="status" class="mt-2 text-sm text-violet-900">
+                                No se pudo calcular el plazo institucional de resolución; administración debe verificar las fechas oficiales de la convocatoria.
+                            </p>
+                        @endif
+                    @endif
                     @if ($inconformidad->comentarios_resolucion)
                         <div class="mt-3 rounded-lg border border-violet-200 bg-white/70 p-3">
-                            <h3 class="text-sm font-semibold text-violet-950">Respuesta del dictaminador</h3>
+                            <h3 class="text-sm font-semibold text-violet-950">Resolución de la Comisión Dictaminadora</h3>
                             <p class="mt-1 whitespace-pre-line text-sm text-violet-900">{{ $inconformidad->comentarios_resolucion }}</p>
+                            <p class="mt-2 text-sm font-semibold text-violet-950">
+                                Resultado definitivo:
+                                {{ $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_APPROVED ? 'Beneficiado(a)' : 'No beneficiado(a)' }}
+                            </p>
+                            @if (
+                                $inconformidad->estatus === \App\Models\Inconformidad::STATUS_PROCEDENTE
+                                && $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_NOT_APPROVED
+                            )
+                                <p class="mt-2 text-sm text-violet-900">
+                                    La Comisión rectificó el dictamen, pero la resolución definitiva mantiene el resultado no aprobado. Consulta el fundamento y el PDF firmado.
+                                </p>
+                            @endif
                         </div>
+                    @endif
+
+                    @if (
+                        $inconformidad->documento_resolucion_path
+                        && ! $postulacion->documento_resultado_definitivo_path
+                    )
+                        <a href="{{ route('postulaciones.inconformidades.resolution', $inconformidad) }}"
+                            class="mt-3 inline-flex rounded-lg bg-violet-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-violet-800">
+                            Descargar resolución definitiva firmada
+                        </a>
                     @endif
 
                     <x-postulacion-pdf-viewer
@@ -117,19 +201,27 @@
                     </a>
                 </section>
             @endif
-            @if (! $postulacion->inconformidad && $postulacion->estatus === \App\Models\Postulacion::STATUS_APPROVED && $postulacion->resultado_final === \App\Models\Postulacion::FINAL_STATUS_NOT_APPROVED)
+            @if (! $postulacion->inconformidad && $postulacion->estatus === \App\Models\Postulacion::STATUS_REJECTED)
+                <section class="mt-4 rounded-xl border border-sky-200 bg-sky-50 p-4 sm:p-5">
+                    <h2 class="font-semibold text-sky-950">Revisión documental del primer filtro</h2>
+                    <p class="mt-2 text-sm text-sky-900">
+                        El plazo institucional de inconformidad se habilita contra el dictamen preliminar no aprobado del segundo filtro. El rechazo documental del primer filtro no inicia ese plazo.
+                    </p>
+                </section>
+            @endif
+            @if (! $postulacion->inconformidad && $postulacion->hasAppealablePreliminaryResult())
                 @php
                     $inconformidadDeadline = $postulacion->inconformidadDeadline();
                     $inconformidadPeriodOpen = $postulacion->isInconformidadPeriodOpen();
                 @endphp
                 <section class="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4 sm:p-5">
-                    <h2 class="font-semibold text-violet-950">Solicitar una segunda revisión</h2>
+                    <h2 class="font-semibold text-violet-950">Presentar inconformidad</h2>
                     <p class="mt-1 text-sm text-violet-900">
-                        Puedes presentar una inconformidad con el motivo y su PDF. Solo se permite una solicitud por expediente.
+                        Presenta tu escrito dirigido a la Comisión Dictaminadora contra el dictamen preliminar no aprobado del segundo filtro. Adjunta el motivo y el PDF correspondiente. Solo se permite una solicitud por expediente.
                     </p>
                     @if ($inconformidadPeriodOpen)
                         <p class="mt-2 text-sm text-violet-900">
-                            Puedes enviarla hasta el {{ $inconformidadDeadline->format('d/m/Y') }} (10 días naturales después del dictamen preliminar).
+                            Puedes presentarla hasta el {{ $inconformidadDeadline->format('d/m/Y') }}, dentro de los 10 días naturales posteriores a la notificación del dictamen preliminar del segundo filtro.
                         </p>
                     <form action="{{ route('postulaciones.inconformidades.store', $postulacion) }}" method="POST"
                         enctype="multipart/form-data" class="mt-4 space-y-4">

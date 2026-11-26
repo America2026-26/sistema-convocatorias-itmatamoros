@@ -15,7 +15,7 @@ class PostulacionInconformidadControllerTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_applicant_can_submit_one_appeal_after_final_rejection_without_notifying_admin(): void
+    public function test_applicant_can_submit_one_appeal_and_administrators_receive_a_copy(): void
     {
         Storage::fake('local');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
@@ -42,7 +42,7 @@ class PostulacionInconformidadControllerTest extends TestCase
         $this->actingAs($applicant)
             ->get(route('postulaciones.show', $postulacion))
             ->assertOk()
-            ->assertSee('Solicitar una segunda revisión');
+            ->assertSee('Presentar inconformidad');
 
         $this->post(route('postulaciones.inconformidades.store', $postulacion), [
             'motivo' => 'Solicito revisar nuevamente el resultado y adjunto las razones.',
@@ -61,13 +61,32 @@ class PostulacionInconformidadControllerTest extends TestCase
             'event' => 'postulacion.inconformidad_submitted',
             'actor_id' => $applicant->id,
         ]);
-        $this->assertDatabaseCount('notifications', 0);
-        $this->assertDatabaseMissing('notifications', ['notifiable_id' => $admin->id]);
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $admin->id,
+            'type' => 'App\\Notifications\\InconformidadActualizada',
+        ]);
+        $adminNotification = $admin->notifications()->firstOrFail();
+        $this->assertSame(
+            route('admin.inconformidades.show', $inconformidad),
+            $adminNotification->data['url'],
+        );
+        $this->assertSame('Nueva inconformidad recibida', $adminNotification->data['titulo']);
 
-        $this->get(route('postulaciones.show', $postulacion))
+        $this->actingAs($admin)
+            ->get(route('admin.inconformidades.show', $inconformidad))
+            ->assertOk()
+            ->assertSee('Copia administrativa')
+            ->assertSee('Solicitud de inconformidad')
+            ->assertSee($inconformidad->motivo)
+            ->assertDontSee('Registrar resolución');
+
+        $this->actingAs($applicant)
+            ->get(route('postulaciones.show', $postulacion))
             ->assertOk()
             ->assertSee('Seguimiento de inconformidad')
-            ->assertSee('Pendiente de segunda revisión')
+            ->assertSee('Pendiente de revisión por la Comisión')
+            ->assertSee('La Comisión dispone de 10 días naturales después del cierre del periodo de inconformidad.')
+            ->assertSee('Fecha límite')
             ->assertSee(route('postulaciones.inconformidades.documento', $postulacion), false)
             ->assertSee('Descargar PDF de inconformidad');
     }
@@ -190,6 +209,40 @@ class PostulacionInconformidadControllerTest extends TestCase
 
         $this->assertDatabaseCount('inconformidades', 1);
         $this->assertCount(1, Storage::disk('local')->allFiles('inconformidades'));
+    }
+
+    public function test_first_filter_rejection_does_not_open_inconformity_period(): void
+    {
+        Storage::fake('local');
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $postulacion = Postulacion::create([
+            'convocatoria_id' => $this->createConvocatoria()->id,
+            'user_id' => $applicant->id,
+            'estatus' => Postulacion::STATUS_REJECTED,
+            'revisado_en' => now(),
+            'comentarios_revision' => 'No se integró el documento requerido.',
+        ]);
+
+        $this->actingAs($applicant)
+            ->get(route('postulaciones.show', $postulacion))
+            ->assertOk()
+            ->assertSee('Revisión documental del primer filtro')
+            ->assertSee('El rechazo documental del primer filtro no inicia ese plazo.')
+            ->assertDontSee('name="motivo"', false);
+
+        $this->post(route('postulaciones.inconformidades.store', $postulacion), [
+            'motivo' => 'Solicito revisar el rechazo documental.',
+            'documento' => UploadedFile::fake()->createWithContent(
+                'inconformidad.pdf',
+                "%PDF-1.4\nSolicitud\n%%EOF",
+            ),
+        ])
+            ->assertSessionHasErrors([
+                'inconformidad' => 'La inconformidad se presenta únicamente contra el dictamen preliminar no aprobado emitido en el segundo filtro; la revisión documental del primer filtro no abre este plazo.',
+            ]);
+
+        $this->assertDatabaseCount('inconformidades', 0);
+        $this->assertSame([], Storage::disk('local')->allFiles('inconformidades'));
     }
 
     public function test_appeal_requires_a_reason_and_a_valid_pdf(): void

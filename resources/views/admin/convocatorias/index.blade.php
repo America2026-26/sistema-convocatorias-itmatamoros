@@ -38,6 +38,9 @@
                             <p class="mt-1 text-xs text-gray-500">{{ $convocatoria->postulaciones_count }} postulaciones · {{ $convocatoria->pendientes_count }} pendientes</p>
                         </div>
                         <div class="flex flex-wrap gap-3">
+                            @if ($convocatoria->estatus !== 'Borrador')
+                                <a href="{{ route('convocatorias.show', $convocatoria) }}" class="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-900 hover:bg-rose-50">Ver convocatoria</a>
+                            @endif
                             <a href="{{ route('admin.postulaciones.index', ['convocatoria' => $convocatoria->id]) }}" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Postulantes</a> 
                             <a href="{{ route('admin.convocatorias.edit', $convocatoria) }}" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Editar</a>
                             <form action="{{ route('admin.convocatorias.destroy', $convocatoria) }}" method="POST"

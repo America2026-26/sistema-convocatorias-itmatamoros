@@ -41,15 +41,25 @@ class PostulacionInconformidadDocumentoControllerTest extends TestCase
             'user_id' => $applicant->id,
             'estatus' => Postulacion::STATUS_APPROVED,
             'resultado_final' => Postulacion::FINAL_STATUS_NOT_APPROVED,
+            'documento_resultado_path' => 'dictamenes/preliminar.pdf',
+            'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
         ]);
         $appealPath = 'inconformidades/solicitud.pdf';
+        $resolutionPath = 'resultados-inconformidad/resolucion.pdf';
         Storage::disk('local')->put($appealPath, "%PDF-1.4\nInconformidad\n%%EOF");
+        Storage::disk('local')->put('dictamenes/preliminar.pdf', "%PDF-1.4\nDictamen preliminar\n%%EOF");
+        Storage::disk('local')->put($resolutionPath, "%PDF-1.4\nResolución definitiva\n%%EOF");
         $inconformidad = $postulacion->inconformidad()->create([
             'motivo' => 'Solicito una segunda revisión.',
             'documento_path' => $appealPath,
             'documento_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
-            'estatus' => Inconformidad::STATUS_PENDING,
+            'estatus' => Inconformidad::STATUS_PROCEDENTE,
             'resultado_original' => Postulacion::FINAL_STATUS_NOT_APPROVED,
+            'documento_resultado_original_path' => 'dictamenes/preliminar.pdf',
+            'documento_resultado_original_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+            'documento_resolucion_path' => $resolutionPath,
+            'documento_resolucion_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+            'revisado_en' => now(),
         ]);
         $ordinaryDocumentPath = 'postulaciones/documento-privado.pdf';
         Storage::disk('local')->put($ordinaryDocumentPath, "%PDF-1.4\nDocumento privado\n%%EOF");
@@ -74,12 +84,27 @@ class PostulacionInconformidadDocumentoControllerTest extends TestCase
             ->assertOk()
             ->assertHeader('content-disposition', 'attachment; filename="inconformidad-postulacion-'.$postulacion->id.'.pdf"');
 
+        $this->get(route('postulaciones.inconformidades.preliminary-result', $inconformidad))
+            ->assertOk()
+            ->assertHeader('content-disposition', 'inline; filename="dictamen-preliminar-postulacion-'.$postulacion->id.'.pdf"');
+        $this->get(route('postulaciones.inconformidades.resolution', $inconformidad))
+            ->assertOk()
+            ->assertHeader('content-disposition', 'inline; filename="resolucion-definitiva-inconformidad-'.$inconformidad->id.'.pdf"');
+
         $this->actingAs($otherApplicant)
             ->get(route('postulaciones.inconformidades.documento', $postulacion))
+            ->assertNotFound();
+        $this->get(route('postulaciones.inconformidades.resolution', $inconformidad))
             ->assertNotFound();
 
         $this->actingAs($reviewer)
             ->get(route('dictaminador.inconformidades.documento', $postulacion))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->get(route('dictaminador.inconformidades.preliminary-result', $inconformidad))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->get(route('dictaminador.inconformidades.resolution', $inconformidad))
             ->assertOk()
             ->assertHeader('content-type', 'application/pdf');
 

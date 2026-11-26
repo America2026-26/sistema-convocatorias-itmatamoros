@@ -6,11 +6,13 @@ use App\Models\AuditLog;
 use App\Models\Inconformidad;
 use App\Models\Postulacion;
 use App\Models\User;
+use App\Notifications\InconformidadActualizada;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -42,12 +44,9 @@ class PostulacionInconformidadController extends Controller
 
                 abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
 
-                if (
-                    $postulacion->estatus !== Postulacion::STATUS_APPROVED
-                    || $postulacion->resultado_final !== Postulacion::FINAL_STATUS_NOT_APPROVED
-                ) {
+                if (! $postulacion->hasAppealablePreliminaryResult()) {
                     throw ValidationException::withMessages([
-                        'inconformidad' => 'Solo puedes presentar una inconformidad si el segundo filtro fue no aprobado.',
+                        'inconformidad' => 'La inconformidad se presenta únicamente contra el dictamen preliminar no aprobado emitido en el segundo filtro; la revisión documental del primer filtro no abre este plazo.',
                     ]);
                 }
 
@@ -63,7 +62,7 @@ class PostulacionInconformidadController extends Controller
                     ]);
                 }
 
-                $postulacion->inconformidad()->create([
+                $inconformidad = $postulacion->inconformidad()->create([
                     'motivo' => $validated['motivo'],
                     'documento_path' => $path,
                     'documento_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
@@ -79,6 +78,26 @@ class PostulacionInconformidadController extends Controller
                     'postulacion_id' => $postulacion->id,
                     'convocatoria_id' => $postulacion->convocatoria_id,
                 ]);
+
+                $administrators = User::query()
+                    ->where('role', User::ROLE_ADMIN)
+                    ->get();
+
+                if ($administrators->isEmpty()) {
+                    Log::warning('No hay administradores activos para recibir la copia de una inconformidad.', [
+                        'inconformidad_id' => $inconformidad->id,
+                        'postulacion_id' => $postulacion->id,
+                    ]);
+                } else {
+                    Notification::send(
+                        $administrators,
+                        new InconformidadActualizada(
+                            $inconformidad,
+                            'Nueva inconformidad recibida',
+                            'Se recibió una inconformidad para la convocatoria '.$postulacion->convocatoria->titulo.'.',
+                        ),
+                    );
+                }
             });
         } catch (UniqueConstraintViolationException) {
             $this->cleanupPdf($path);
@@ -94,7 +113,7 @@ class PostulacionInconformidadController extends Controller
 
         return redirect()
             ->route('postulaciones.show', $postulacion)
-            ->with('status', 'Tu inconformidad fue enviada para una segunda revisión.');
+            ->with('status', 'Tu escrito fue enviado a la Comisión Dictaminadora para su revisión.');
     }
 
     private function cleanupPdf(string $path): void

@@ -1,6 +1,7 @@
 @php
     $details = $convocatoria->detalles_especificos ?? [];
     $compact = $compact ?? false;
+    $printLike = $printLike ?? false;
 
     $categoryLabel = match ([$convocatoria->tipo_personal, $convocatoria->tipo_concurso]) {
         ['Docente', 'Cerrada'] => 'Categoría aspirada',
@@ -159,13 +160,20 @@
             ],
         ];
 
-        if ($publicationFields !== []) {
+        if ($publicationFields !== [] && ! $printLike) {
             $sections[] = [
                 'title' => 'Datos de publicación',
                 'description' => 'Referencia y datos de emisión de las bases.',
                 'type' => 'publication',
                 'fields' => $publicationFields,
             ];
+        }
+
+        if ($printLike) {
+            $sections = array_values(array_filter(
+                $sections,
+                static fn (array $section): bool => $section['type'] !== 'dates',
+            ));
         }
     }
 
@@ -228,44 +236,24 @@
         </section>
     @else
         <section aria-labelledby="convocatoria-details-heading">
-            <header class="mb-4">
-                <h2 id="convocatoria-details-heading" class="text-xl font-bold text-slate-900 sm:text-2xl">Información de la convocatoria</h2>
-                <p class="mt-1 text-sm text-slate-500">Los datos principales, la vigencia y los requisitos del puesto.</p>
-            </header>
-
-            <div class="space-y-4">
+            <h2 id="convocatoria-details-heading" class="sr-only">Información de la convocatoria</h2>
+            <div class="space-y-5">
                 @foreach ($sections as $section)
-                    <section class="min-w-0 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
-                        <header class="flex items-start gap-3">
-                            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-100 text-sm font-bold text-rose-900">
-                                {{ $loop->iteration }}
-                            </span>
-                            <div class="min-w-0">
-                                <h3 class="text-base font-bold text-slate-900 sm:text-lg">{{ $section['title'] }}</h3>
-                                <p class="mt-0.5 text-sm text-slate-500">{{ $section['description'] }}</p>
-                            </div>
+                    <section class="min-w-0 overflow-hidden border border-slate-300">
+                        <header class="bg-rose-900 px-4 py-2.5 text-white">
+                            <h3 class="text-sm font-bold uppercase tracking-wide sm:text-base">
+                                {{ $section['type'] === 'summary' ? 'Plaza convocada' : $section['title'] }}
+                            </h3>
                         </header>
 
-                        <dl @class([
-                            'mt-4 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 xl:grid-cols-4' => $section['type'] === 'summary',
-                            'mt-4 grid grid-cols-1 gap-3 min-[360px]:grid-cols-2' => $section['type'] === 'dates',
-                            'mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3' => ! in_array($section['type'], ['summary', 'dates'], true),
-                        ])>
+                        <dl class="grid grid-cols-1 sm:grid-cols-2">
                             @foreach ($section['fields'] as $label => $value)
-                                <div @class([
-                                    'min-w-0 rounded-xl border border-slate-200 bg-white p-4' => true,
-                                    'min-h-24' => $section['type'] === 'summary',
-                                    'border-l-4 border-l-rose-800' => $section['type'] === 'dates',
-                                ])>
-                                    <dt class="break-words text-[11px] font-semibold uppercase tracking-wide text-slate-500">{{ $label }}</dt>
-                                    <dd @class([
-                                        'mt-2 whitespace-pre-line break-words font-semibold leading-6 text-slate-900',
-                                        'text-lg' => $section['type'] === 'summary',
-                                        'text-sm sm:text-base' => $section['type'] !== 'summary',
-                                    ])>
+                                <div class="grid min-w-0 grid-cols-1 gap-1 border-b border-slate-200 px-4 py-3 last:border-b-0 sm:grid-cols-[minmax(8rem,0.38fr)_minmax(0,1fr)] sm:gap-3 sm:even:bg-slate-50">
+                                    <dt class="break-words text-xs font-bold text-slate-700 sm:text-sm">{{ $label }}</dt>
+                                    <dd class="min-w-0 whitespace-pre-line break-words text-sm leading-6 text-slate-800">
                                         @if (is_array($value))
                                             @if ($value !== [])
-                                                <ul class="list-inside list-disc space-y-1 text-sm font-normal leading-6 text-slate-700">
+                                                <ul class="list-inside list-disc space-y-1">
                                                     @foreach ($value as $item)
                                                         <li>{{ $item }}</li>
                                                     @endforeach
@@ -282,26 +270,26 @@
                         </dl>
 
                         @if ($loop->first && $convocatoria->tipo_personal === 'Docente' && ($greenPositions !== [] || $disabledOccupiedPositions !== []))
-                            <section class="mt-4 border-t border-slate-200 pt-4" aria-labelledby="convocatoria-positions-heading">
+                            <section class="border-t border-slate-300 p-4" aria-labelledby="convocatoria-positions-heading">
                                 <h4 id="convocatoria-positions-heading" class="text-sm font-bold text-slate-800">Plazas de la convocatoria</h4>
 
                                 @if ($greenPositions !== [])
-                                    <ul class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                                    <ul class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
                                         @foreach ($greenPositions as $position)
-                                            <li class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm font-medium text-emerald-950">
+                                            <li class="flex min-w-0 items-center justify-between gap-2 border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm font-medium text-emerald-950">
                                                 <span class="min-w-0 break-words">{{ $position }}</span>
-                                                <span class="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">Disponible</span>
+                                                <span class="shrink-0 bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">Disponible</span>
                                             </li>
                                         @endforeach
                                     </ul>
                                 @endif
 
                                 @if ($disabledOccupiedPositions !== [])
-                                    <ul class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                                    <ul class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
                                         @foreach ($disabledOccupiedPositions as $occupiedPosition)
-                                            <li aria-disabled="true" class="flex min-w-0 cursor-not-allowed items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-100 px-3 py-3 text-sm font-medium text-slate-500">
+                                            <li aria-disabled="true" class="flex min-w-0 cursor-not-allowed items-center justify-between gap-2 border border-slate-200 bg-slate-100 px-3 py-3 text-sm font-medium text-slate-500">
                                                 <span class="min-w-0 break-words">{{ $occupiedPosition }}</span>
-                                                <span class="shrink-0 rounded-full bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600">Ocupada</span>
+                                                <span class="shrink-0 bg-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600">Ocupada</span>
                                             </li>
                                         @endforeach
                                     </ul>
@@ -315,32 +303,25 @@
     @endif
 
     @if (!$compact)
-        <div class="grid grid-cols-1 gap-6 xl:grid-cols-2">
-            <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-                <div>
-                    <p class="text-xs font-semibold uppercase tracking-wider text-rose-900">Condiciones</p>
-                    <h3 class="mt-1 text-xl font-bold text-slate-900">Requisitos e información adicional</h3>
-                </div>
-                <p class="mt-5 min-h-32 whitespace-pre-line rounded-xl bg-slate-50 p-5 text-sm leading-7 text-slate-700">
+        <div class="space-y-5">
+            <section class="overflow-hidden border border-slate-300">
+                <h3 class="bg-rose-900 px-4 py-2.5 text-sm font-bold uppercase tracking-wide text-white sm:text-base">
+                    Requisitos e información adicional
+                </h3>
+                <p class="min-h-20 whitespace-pre-line px-4 py-4 text-sm leading-7 text-slate-700">
                     {{ $convocatoria->requisitos_especificos ?: 'Consulta las bases con el área correspondiente.' }}
                 </p>
             </section>
 
-            <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
-                <div>
-                    <p class="text-xs font-semibold uppercase tracking-wider text-rose-900">Expediente</p>
-                    <h3 class="mt-1 text-xl font-bold text-slate-900">Documentos solicitados para postular</h3>
-                </div>
-                <ul class="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <section class="overflow-hidden border border-slate-300">
+                <h3 class="bg-rose-900 px-4 py-2.5 text-sm font-bold uppercase tracking-wide text-white sm:text-base">
+                    Documentación para postular
+                </h3>
+                <ul class="divide-y divide-slate-200 px-4">
                     @foreach ($documentRequirements as $document)
-                        <li class="flex items-start gap-3 rounded-xl border border-slate-100 bg-slate-50/80 p-4">
-                            <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-bold text-rose-900">
-                                {{ $loop->iteration }}
-                            </span>
-                            <div class="min-w-0">
-                                <p class="text-sm font-semibold leading-5 text-slate-900">{{ $document['label'] }}</p>
-                                <p class="mt-1 text-sm leading-6 text-slate-600">{{ $document['description'] }}</p>
-                            </div>
+                        <li class="py-3">
+                            <p class="text-sm font-bold text-slate-800">{{ $document['label'] }}</p>
+                            <p class="mt-1 text-sm leading-6 text-slate-600">{{ $document['description'] }}</p>
                         </li>
                     @endforeach
                 </ul>

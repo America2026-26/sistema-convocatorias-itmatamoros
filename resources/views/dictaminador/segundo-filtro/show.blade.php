@@ -7,7 +7,7 @@
         <x-back-button href="{{ route('dictaminador.segundo-filtro.index') }}" label="Volver al segundo filtro" />
         <h1 class="mt-4 text-2xl font-bold text-gray-900">{{ $convocatoria->titulo }}</h1>
         <x-convocatoria-reviewer-deadline :convocatoria="$convocatoria" />
-        <p class="mt-1 text-sm text-gray-600">{{ $postulaciones->total() }} postulacion(es) aprobada(s) en el primer filtro y pendiente(s) de resultado final.</p>
+        <p class="mt-1 text-sm text-gray-600">{{ $postulaciones->total() }} postulación(es) aprobada(s) en el primer filtro y pendiente(s) de dictamen de la Comisión.</p>
 
         @if (session('status'))
             <p role="status" class="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{{ session('status') }}</p>

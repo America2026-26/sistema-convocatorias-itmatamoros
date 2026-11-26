@@ -24,6 +24,8 @@ class Postulacion extends Model
 
     public const FINAL_STATUS_NOT_APPROVED = 'no_aprobada';
 
+    public const INCONFORMITY_PERIOD_DAYS = 10;
+
     public const DOCUMENT_STORAGE_DISK_LOCAL = 'local';
 
     public const DOCUMENT_STORAGE_DISK_ONEDRIVE = 'onedrive';
@@ -51,6 +53,10 @@ class Postulacion extends Model
         'documento_resultado_storage_disk',
         'resultado_revisado_por',
         'resultado_revisado_en',
+        'documento_resultado_definitivo_path',
+        'documento_resultado_definitivo_storage_disk',
+        'resultado_definitivo_revisado_por',
+        'resultado_definitivo_en',
     ];
 
     protected function casts(): array
@@ -60,6 +66,7 @@ class Postulacion extends Model
             'revisado_en' => 'datetime',
             'devolucion_solicitada_en' => 'datetime',
             'resultado_revisado_en' => 'datetime',
+            'resultado_definitivo_en' => 'datetime',
         ];
     }
 
@@ -83,6 +90,11 @@ class Postulacion extends Model
         return $this->belongsTo(User::class, 'resultado_revisado_por')->withTrashed();
     }
 
+    public function revisorResultadoDefinitivo(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'resultado_definitivo_revisado_por')->withTrashed();
+    }
+
     public function documentos(): HasMany
     {
         return $this->hasMany(PostulacionDocumento::class);
@@ -93,9 +105,31 @@ class Postulacion extends Model
         return $this->hasOne(Inconformidad::class);
     }
 
+    public function hasAppealablePreliminaryResult(): bool
+    {
+        return $this->estatus === self::STATUS_APPROVED
+            && $this->resultado_final === self::FINAL_STATUS_NOT_APPROVED
+            && $this->resultado_revisado_en !== null
+            && $this->resultado_definitivo_en === null;
+    }
+
+    public function awaitsDefinitiveResult(): bool
+    {
+        return $this->hasAppealablePreliminaryResult()
+            && ! $this->isInconformidadPeriodOpen()
+            && ! $this->inconformidad()->exists();
+    }
+
     public function inconformidadDeadline(): ?Carbon
     {
-        return $this->resultado_revisado_en?->copy()->startOfDay()->addDays(10)->endOfDay();
+        if (! $this->hasAppealablePreliminaryResult()) {
+            return null;
+        }
+
+        return $this->resultado_revisado_en?->copy()
+            ->startOfDay()
+            ->addDays(self::INCONFORMITY_PERIOD_DAYS)
+            ->endOfDay();
     }
 
     public function isInconformidadPeriodOpen(): bool

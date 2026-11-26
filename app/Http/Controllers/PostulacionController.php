@@ -251,6 +251,20 @@ class PostulacionController extends Controller
                     ];
                 }
 
+                if (
+                    $postulacion->documento_resultado_definitivo_path
+                    && $postulacion->documento_resultado_definitivo_storage_disk
+                    && (
+                        $postulacion->documento_resultado_definitivo_path !== $postulacion->documento_resultado_path
+                        || $postulacion->documento_resultado_definitivo_storage_disk !== $postulacion->documento_resultado_storage_disk
+                    )
+                ) {
+                    $oldDocuments[] = [
+                        'disk' => $postulacion->documento_resultado_definitivo_storage_disk,
+                        'path' => $postulacion->documento_resultado_definitivo_path,
+                    ];
+                }
+
                 $postulacion->update([
                     'estatus' => Postulacion::STATUS_PENDING,
                     'informacion' => [
@@ -269,6 +283,10 @@ class PostulacionController extends Controller
                     'documento_resultado_storage_disk' => null,
                     'resultado_revisado_por' => null,
                     'resultado_revisado_en' => null,
+                    'documento_resultado_definitivo_path' => null,
+                    'documento_resultado_definitivo_storage_disk' => null,
+                    'resultado_definitivo_revisado_por' => null,
+                    'resultado_definitivo_en' => null,
                 ]);
 
                 AuditLog::record('postulacion.resubmitted', $request->user(), $request->user(), [
@@ -546,6 +564,26 @@ class PostulacionController extends Controller
             $postulacion->documento_resultado_storage_disk,
             $postulacion->documento_resultado_path,
             'resultado-postulacion-'.$postulacion->id.'.pdf',
+            true,
+        );
+    }
+
+    public function definitiveResultDocument(
+        Request $request,
+        Postulacion $postulacion,
+        OneDriveDocumentStorage $documentStorage,
+    ): Response {
+        abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
+        abort_unless(
+            $postulacion->documento_resultado_definitivo_path
+                && $postulacion->documento_resultado_definitivo_storage_disk,
+            404,
+        );
+
+        return $documentStorage->response(
+            $postulacion->documento_resultado_definitivo_storage_disk,
+            $postulacion->documento_resultado_definitivo_path,
+            'dictamen-definitivo-postulacion-'.$postulacion->id.'.pdf',
             true,
         );
     }

@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\ConvocatoriaController as AdminConvocatoriaController;
+use App\Http\Controllers\Admin\InconformidadController as AdminInconformidadController;
 use App\Http\Controllers\Admin\PostulacionController as AdminPostulacionController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
@@ -159,10 +160,16 @@ Route::middleware('auth')->group(function () {
             ->name('postulaciones.documento');
         Route::get('/mis-postulaciones/{postulacion}/resultado', [PostulacionController::class, 'resultDocument'])
             ->name('postulaciones.resultado');
+        Route::get('/mis-postulaciones/{postulacion}/resultado-definitivo', [PostulacionController::class, 'definitiveResultDocument'])
+            ->name('postulaciones.resultado-definitivo');
         Route::post('/mis-postulaciones/{postulacion}/inconformidad', [PostulacionInconformidadController::class, 'store'])
             ->name('postulaciones.inconformidades.store');
         Route::get('/mis-postulaciones/{postulacion}/inconformidad/documento', [PostulacionInconformidadDocumentoController::class, 'show'])
             ->name('postulaciones.inconformidades.documento');
+        Route::get('/mis-inconformidades/{inconformidad}/dictamen-preliminar', [PostulacionInconformidadDocumentoController::class, 'preliminaryResult'])
+            ->name('postulaciones.inconformidades.preliminary-result');
+        Route::get('/mis-inconformidades/{inconformidad}/resolucion', [PostulacionInconformidadDocumentoController::class, 'resolution'])
+            ->name('postulaciones.inconformidades.resolution');
         Route::get('/mis-postulaciones/{postulacion}/documentos/{documento}', [PostulacionDocumentoController::class, 'show'])
             ->name('postulaciones.documento-requerido');
         Route::get('/convocatorias/{convocatoria}/postular', [PostulacionController::class, 'create'])
@@ -177,6 +184,14 @@ Route::middleware('auth')->group(function () {
             ->except('show');
         Route::get('/expedientes', [AdminPostulacionController::class, 'index'])
             ->name('postulaciones.index');
+        Route::get('/inconformidades', [AdminInconformidadController::class, 'index'])
+            ->name('inconformidades.index');
+        Route::get('/inconformidades/{inconformidad}', [AdminInconformidadController::class, 'show'])
+            ->name('inconformidades.show');
+        Route::get('/inconformidades/{inconformidad}/dictamen-preliminar', [AdminInconformidadController::class, 'preliminaryResult'])
+            ->name('inconformidades.preliminary-result');
+        Route::get('/inconformidades/{inconformidad}/resolucion', [AdminInconformidadController::class, 'resolution'])
+            ->name('inconformidades.resolution');
         Route::post('/expedientes/{postulacion}/devolver', [AdminPostulacionController::class, 'returnForEditing'])
             ->name('postulaciones.return-for-editing');
         Route::get('/expedientes/{postulacion}/documentos/{documento}', [PostulacionDocumentoController::class, 'show'])
@@ -213,6 +228,10 @@ Route::middleware('auth')->group(function () {
                 ->name('segundo-filtro.postulacion');
             Route::patch('/segundo-filtro/postulaciones/{postulacion}', [SegundoFiltroController::class, 'storeResult'])
                 ->name('segundo-filtro.result');
+            Route::patch('/segundo-filtro/postulaciones/{postulacion}/dictamen-definitivo', [SegundoFiltroController::class, 'storeDefinitiveResult'])
+                ->name('segundo-filtro.definitive-result');
+            Route::get('/segundo-filtro/postulaciones/{postulacion}/dictamen-preliminar', [SegundoFiltroController::class, 'preliminaryResultDocument'])
+                ->name('segundo-filtro.preliminary-result');
             Route::get('/inconformidades', [DictaminadorInconformidadController::class, 'index'])
                 ->name('inconformidades.index');
             Route::get('/inconformidades/{inconformidad}', [DictaminadorInconformidadController::class, 'show'])
@@ -221,6 +240,10 @@ Route::middleware('auth')->group(function () {
                 ->name('inconformidades.resolve');
             Route::get('/inconformidades/postulaciones/{postulacion}/documento', [PostulacionInconformidadDocumentoController::class, 'show'])
                 ->name('inconformidades.documento');
+            Route::get('/inconformidades/{inconformidad}/dictamen-preliminar', [PostulacionInconformidadDocumentoController::class, 'preliminaryResult'])
+                ->name('inconformidades.preliminary-result');
+            Route::get('/inconformidades/{inconformidad}/resolucion', [PostulacionInconformidadDocumentoController::class, 'resolution'])
+                ->name('inconformidades.resolution');
         });
 
     Route::middleware(['auth'])->group(function () {

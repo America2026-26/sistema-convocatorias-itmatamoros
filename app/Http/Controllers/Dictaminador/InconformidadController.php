@@ -7,12 +7,15 @@ use App\Models\AuditLog;
 use App\Models\Convocatoria;
 use App\Models\Inconformidad;
 use App\Models\Postulacion;
+use App\Models\User;
+use App\Notifications\InconformidadActualizada;
 use App\Notifications\PostulacionActualizada;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -24,13 +27,21 @@ class InconformidadController extends Controller
 {
     public function index(): View
     {
+        $inconformidades = Inconformidad::query()
+            ->select('inconformidades.*')
+            ->join('postulaciones', 'postulaciones.id', '=', 'inconformidades.postulacion_id')
+            ->join('convocatorias', 'convocatorias.id', '=', 'postulaciones.convocatoria_id')
+            ->whereHas('postulacion.convocatoria', fn (Builder $query) => $query->visibleToReviewer())
+            ->with(['postulacion.convocatoria'])
+            ->orderBy('convocatorias.titulo')
+            ->orderBy('inconformidades.postulacion_id')
+            ->orderBy('inconformidades.created_at')
+            ->paginate(15);
+
         return view('dictaminador.inconformidades.index', [
-            'inconformidades' => Inconformidad::query()
-                ->whereHas('postulacion.convocatoria', fn (Builder $query) => $query->visibleToReviewer())
-                ->with(['postulacion.convocatoria'])
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->paginate(15),
+            'inconformidades' => $inconformidades,
+            'inconformidadesPorConvocatoria' => $inconformidades->getCollection()
+                ->groupBy(fn (Inconformidad $inconformidad): int => (int) $inconformidad->postulacion->convocatoria_id),
             'pendientesCount' => Inconformidad::query()
                 ->where('estatus', Inconformidad::STATUS_PENDING)
                 ->whereHas('postulacion.convocatoria', fn (Builder $query) => $query->visibleToReviewer())
@@ -59,19 +70,20 @@ class InconformidadController extends Controller
         $rules = [
             'decision' => ['required', 'in:procedente,no_procedente'],
             'comentarios_resolucion' => ['required', 'string', 'max:10000'],
-            'documento_resultado' => [
+            'documento_resultado' => ['required', 'file', 'mimes:pdf', 'extensions:pdf', 'max:10240'],
+            'resultado_definitivo' => [
                 'exclude_unless:decision,procedente',
                 'required',
-                'file',
-                'mimes:pdf',
-                'extensions:pdf',
-                'max:10240',
+                Rule::in([
+                    Postulacion::FINAL_STATUS_APPROVED,
+                    Postulacion::FINAL_STATUS_NOT_APPROVED,
+                ]),
             ],
         ];
 
         if ($postulacion->convocatoria->tipo_concurso === 'Cerrada' && $requestedProcesses !== []) {
             $rules['proceso_ejercido'] = [
-                'exclude_unless:decision,procedente',
+                'exclude_unless:resultado_definitivo,'.Postulacion::FINAL_STATUS_APPROVED,
                 'required',
                 'string',
                 Rule::in($requestedProcesses),
@@ -79,14 +91,10 @@ class InconformidadController extends Controller
         }
 
         $validated = $request->validate($rules);
-        $path = null;
+        $path = $validated['documento_resultado']->store('resultados-inconformidad', 'local');
 
-        if (isset($validated['documento_resultado'])) {
-            $path = $validated['documento_resultado']->store('resultados-inconformidad', 'local');
-
-            if (! is_string($path) || $path === '') {
-                throw new RuntimeException('No se pudo guardar el PDF del resultado de la inconformidad.');
-            }
+        if (! is_string($path) || $path === '') {
+            throw new RuntimeException('No se pudo guardar el PDF del resultado de la inconformidad.');
         }
 
         try {
@@ -121,6 +129,7 @@ class InconformidadController extends Controller
                 if (
                     $postulacion->estatus !== Postulacion::STATUS_APPROVED
                     || $postulacion->resultado_final !== Postulacion::FINAL_STATUS_NOT_APPROVED
+                    || $inconformidad->resultado_original !== Postulacion::FINAL_STATUS_NOT_APPROVED
                 ) {
                     throw ValidationException::withMessages([
                         'inconformidad' => 'El resultado del expediente cambió y ya no puede modificarse desde esta inconformidad.',
@@ -128,48 +137,54 @@ class InconformidadController extends Controller
                 }
 
                 $decision = $validated['decision'];
+                $definitiveResult = $decision === Inconformidad::STATUS_PROCEDENTE
+                    ? $validated['resultado_definitivo']
+                    : $inconformidad->resultado_original;
 
-                if (
-                    $decision === Inconformidad::STATUS_PROCEDENTE
-                    && $convocatoria->postulaciones()
+                if ($definitiveResult === Postulacion::FINAL_STATUS_APPROVED) {
+                    $benefitedCount = $convocatoria->postulaciones()
                         ->where('estatus', Postulacion::STATUS_APPROVED)
                         ->where('resultado_final', Postulacion::FINAL_STATUS_APPROVED)
-                        ->exists()
-                ) {
-                    throw ValidationException::withMessages([
-                        'decision' => 'Esta convocatoria ya tiene una postulación aprobada en el segundo filtro.',
-                    ]);
+                        ->where('id', '!=', $postulacion->id)
+                        ->count();
+
+                    if ($benefitedCount >= $convocatoria->availablePositionsCount()) {
+                        throw ValidationException::withMessages([
+                            'resultado_definitivo' => 'La convocatoria ya cubrió todas sus plazas disponibles. No se sustituirá automáticamente a otra persona; la Comisión debe registrar una decisión expresa que respete el cupo.',
+                        ]);
+                    }
                 }
 
+                $resolvedAt = now();
                 $inconformidad->update([
                     'estatus' => $decision === Inconformidad::STATUS_PROCEDENTE
                         ? Inconformidad::STATUS_PROCEDENTE
                         : Inconformidad::STATUS_NO_PROCEDENTE,
                     'comentarios_resolucion' => $validated['comentarios_resolucion'],
                     'revisado_por' => $request->user()->id,
-                    'revisado_en' => now(),
+                    'revisado_en' => $resolvedAt,
                     'documento_resolucion_path' => $path,
-                    'documento_resolucion_storage_disk' => $path
-                        ? Postulacion::DOCUMENT_STORAGE_DISK_LOCAL
-                        : null,
+                    'documento_resolucion_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
                 ]);
 
-                if ($decision === Inconformidad::STATUS_PROCEDENTE) {
-                    $information = $postulacion->informacion ?? [];
+                $information = $postulacion->informacion ?? [];
 
-                    if (isset($validated['proceso_ejercido'])) {
-                        $information['proceso_ejercido'] = $validated['proceso_ejercido'];
-                    }
-
-                    $postulacion->update([
-                        'resultado_final' => Postulacion::FINAL_STATUS_APPROVED,
-                        'documento_resultado_path' => $path,
-                        'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
-                        'resultado_revisado_por' => $request->user()->id,
-                        'resultado_revisado_en' => now(),
-                        'informacion' => $information,
-                    ]);
+                if ($definitiveResult === Postulacion::FINAL_STATUS_APPROVED && isset($validated['proceso_ejercido'])) {
+                    $information['proceso_ejercido'] = $validated['proceso_ejercido'];
+                } else {
+                    unset($information['proceso_ejercido']);
                 }
+
+                $postulacion->update([
+                    'resultado_final' => $definitiveResult,
+                    'resultado_revisado_por' => $request->user()->id,
+                    'resultado_revisado_en' => $resolvedAt,
+                    'documento_resultado_definitivo_path' => $path,
+                    'documento_resultado_definitivo_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+                    'resultado_definitivo_revisado_por' => $request->user()->id,
+                    'resultado_definitivo_en' => $resolvedAt,
+                    'informacion' => $information,
+                ]);
 
                 $applicant = $postulacion->user;
                 abort_unless($applicant, 404);
@@ -178,16 +193,49 @@ class InconformidadController extends Controller
                     'postulacion_id' => $postulacion->id,
                     'convocatoria_id' => $postulacion->convocatoria_id,
                     'decision' => $decision,
+                    'resultado_preliminar' => $inconformidad->resultado_original,
+                    'resultado_definitivo' => $definitiveResult,
                 ]);
 
-                $message = $decision === Inconformidad::STATUS_PROCEDENTE
-                    ? 'Tu inconformidad fue procedente. El resultado del segundo filtro cambió a Aprobado.'
-                    : 'Tu inconformidad fue no procedente. Se conserva el resultado No aprobado del segundo filtro.';
+                $resultLabel = $definitiveResult === Postulacion::FINAL_STATUS_APPROVED
+                    ? 'Beneficiado(a)'
+                    : 'No beneficiado(a)';
+                $decisionLabel = $decision === Inconformidad::STATUS_PROCEDENTE
+                    ? 'rectificó'
+                    : 'ratificó';
+                $message = 'La Comisión Dictaminadora '.$decisionLabel.' el dictamen preliminar. Tu dictamen definitivo es: '.$resultLabel.'.';
+
+                if (
+                    $decision === Inconformidad::STATUS_PROCEDENTE
+                    && $definitiveResult === Postulacion::FINAL_STATUS_NOT_APPROVED
+                ) {
+                    $message .= ' La rectificación no modificó el resultado de aprobación; consulta la fundamentación y el PDF firmado.';
+                }
 
                 $applicant->notify(new PostulacionActualizada(
                     $postulacion->load('convocatoria'),
                     $message,
                 ));
+
+                $administrators = User::query()
+                    ->where('role', User::ROLE_ADMIN)
+                    ->get();
+
+                if ($administrators->isEmpty()) {
+                    Log::warning('No hay administradores activos para recibir la copia de una resolución de inconformidad.', [
+                        'inconformidad_id' => $inconformidad->id,
+                        'postulacion_id' => $postulacion->id,
+                    ]);
+                } else {
+                    Notification::send(
+                        $administrators,
+                        new InconformidadActualizada(
+                            $inconformidad,
+                            'Dictamen definitivo emitido',
+                            'La Comisión Dictaminadora emitió una resolución para la convocatoria '.$convocatoria->titulo.'.',
+                        ),
+                    );
+                }
             });
         } catch (Throwable $exception) {
             if ($path !== null) {
@@ -199,7 +247,7 @@ class InconformidadController extends Controller
 
         return redirect()
             ->route('dictaminador.inconformidades.show', $inconformidad)
-            ->with('status', 'La inconformidad fue resuelta y se notificó al aspirante.');
+            ->with('status', 'La resolución definitiva quedó registrada; se notificó al aspirante y se envió copia a administración.');
     }
 
     private function cleanupPdf(string $path): void

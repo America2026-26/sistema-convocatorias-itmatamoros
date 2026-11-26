@@ -175,6 +175,44 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertSee('El cierre previsto rebasa el límite general');
     }
 
+    public function test_admin_can_open_published_convocatoria_detail_from_management_list(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $convocatoria = $this->createConvocatoria(['titulo' => 'Convocatoria visible para administración']);
+
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.index'))
+            ->assertOk()
+            ->assertSee('Ver convocatoria')
+            ->assertSee(route('convocatorias.show', $convocatoria), false);
+
+        $this->get(route('convocatorias.show', $convocatoria))
+            ->assertOk()
+            ->assertSee($convocatoria->titulo)
+            ->assertSee('Información oficial para las personas aspirantes')
+            ->assertSee('Las cuentas de dictaminador y administrador no pueden presentar postulaciones.')
+            ->assertDontSee('Postularme');
+    }
+
+    public function test_reviewer_can_open_published_convocatoria_detail_from_reviewer_list(): void
+    {
+        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $convocatoria = $this->createConvocatoria(['titulo' => 'Convocatoria visible para dictamen']);
+
+        $this->actingAs($reviewer)
+            ->get(route('dictaminador.convocatorias.index'))
+            ->assertOk()
+            ->assertSee('Ver convocatoria')
+            ->assertSee(route('convocatorias.show', $convocatoria), false);
+
+        $this->get(route('convocatorias.show', $convocatoria))
+            ->assertOk()
+            ->assertSee($convocatoria->titulo)
+            ->assertSee('Información oficial para las personas aspirantes')
+            ->assertSee('Las cuentas de dictaminador y administrador no pueden presentar postulaciones.')
+            ->assertDontSee('Postularme');
+    }
+
     public function test_admin_creation_defaults_to_active_and_editing_can_change_status(): void
     {
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
@@ -1304,7 +1342,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertDatabaseCount('postulaciones', 1);
     }
 
-    public function test_reviewer_can_record_one_final_approval_and_applicant_can_download_its_pdf(): void
+    public function test_reviewer_can_approve_up_to_available_positions_and_applicant_can_download_the_dictamen_pdf(): void
     {
         Storage::fake('local');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
@@ -1313,6 +1351,7 @@ class DictaminadorWorkspaceTest extends TestCase
             'name' => 'Private Applicant Name',
         ]);
         $otherApplicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $thirdApplicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria([
             'estatus' => 'Cerrada',
             'tipo_concurso' => 'Cerrada',
@@ -1327,9 +1366,14 @@ class DictaminadorWorkspaceTest extends TestCase
             'comentarios_revision' => 'Verifica las constancias antes de emitir el dictamen final.',
             'informacion' => ['procesos_solicitados' => ['promocion', 'regularizacion']],
         ]);
-        $pendingPostulacion = Postulacion::create([
+        $secondPostulacion = Postulacion::create([
             'convocatoria_id' => $convocatoria->id,
             'user_id' => $otherApplicant->id,
+            'estatus' => Postulacion::STATUS_APPROVED,
+        ]);
+        $thirdPostulacion = Postulacion::create([
+            'convocatoria_id' => $convocatoria->id,
+            'user_id' => $thirdApplicant->id,
             'estatus' => Postulacion::STATUS_APPROVED,
         ]);
 
@@ -1341,7 +1385,9 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertSee('Indicaciones del primer filtro')
             ->assertSee('Verifica las constancias antes de emitir el dictamen final.')
             ->assertSee('Procesos solicitados')
-            ->assertSee('Aprobado');
+            ->assertSee('Registrar dictamen de la Comisión')
+            ->assertSee('Sí resultó beneficiado(a)')
+            ->assertSee('No resultó beneficiado(a)');
 
         $invalidPdf = UploadedFile::fake()->create('resultado.txt', 10, 'text/plain');
         $this->actingAs($reviewer)
@@ -1375,7 +1421,11 @@ class DictaminadorWorkspaceTest extends TestCase
             'proceso_ejercido' => 'promocion',
             'documento_resultado' => $resultPdf,
         ])
-            ->assertRedirect(route('dictaminador.segundo-filtro.show', $convocatoria));
+            ->assertRedirect(route('dictaminador.segundo-filtro.show', $convocatoria))
+            ->assertSessionHas(
+                'status',
+                'El dictamen definitivo para persona beneficiada quedó registrado y se notificó al aspirante. Está sujeto a la verificación del proceso administrativo ante el Tecnológico Nacional de México.',
+            );
 
         $approvedPostulacion->refresh();
         $this->assertSame(Postulacion::FINAL_STATUS_APPROVED, $approvedPostulacion->resultado_final);
@@ -1390,20 +1440,39 @@ class DictaminadorWorkspaceTest extends TestCase
             'notifiable_id' => $applicant->id,
             'type' => 'App\\Notifications\\PostulacionActualizada',
         ]);
+        $this->assertSame(
+            'El dictamen definitivo de la Comisión determina que resultaste beneficiado(a) para ocupar la plaza. Está sujeto a la verificación del proceso administrativo que se realiza ante el Tecnológico Nacional de México.',
+            $applicant->notifications()->firstOrFail()->data['mensaje'],
+        );
 
         $this->actingAs($reviewer)
-            ->patch(route('dictaminador.segundo-filtro.result', $pendingPostulacion), [
+            ->patch(route('dictaminador.segundo-filtro.result', $secondPostulacion), [
                 'resultado_final' => Postulacion::FINAL_STATUS_APPROVED,
                 'documento_resultado' => UploadedFile::fake()->createWithContent(
                     'otro-resultado.pdf',
                     "%PDF-1.4\nOtro resultado\n%%EOF",
                 ),
             ])
+            ->assertRedirect(route('dictaminador.segundo-filtro.show', $convocatoria));
+
+        $this->assertSame(
+            Postulacion::FINAL_STATUS_APPROVED,
+            $secondPostulacion->refresh()->resultado_final,
+        );
+
+        $this->actingAs($reviewer)
+            ->patch(route('dictaminador.segundo-filtro.result', $thirdPostulacion), [
+                'resultado_final' => Postulacion::FINAL_STATUS_APPROVED,
+                'documento_resultado' => UploadedFile::fake()->createWithContent(
+                    'tercer-resultado.pdf',
+                    "%PDF-1.4\nTercer resultado\n%%EOF",
+                ),
+            ])
             ->assertSessionHasErrors('resultado_final');
 
-        $this->assertNull($pendingPostulacion->refresh()->resultado_final);
+        $this->assertNull($thirdPostulacion->refresh()->resultado_final);
         $this->assertSame(
-            1,
+            2,
             Postulacion::query()
                 ->where('convocatoria_id', $convocatoria->id)
                 ->where('resultado_final', Postulacion::FINAL_STATUS_APPROVED)
@@ -1413,8 +1482,14 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->actingAs($applicant)
             ->get(route('postulaciones.show', $approvedPostulacion))
             ->assertOk()
-            ->assertSee('Resultado del segundo filtro')
-            ->assertSee('Descargar PDF del resultado');
+            ->assertSee('Dictamen definitivo de la Comisión Dictaminadora')
+            ->assertSee('Resultó beneficiado(a)')
+            ->assertSee('sujeto a la verificación del proceso administrativo')
+            ->assertSee('Descargar PDF del dictamen definitivo')
+            ->assertSee(route('postulaciones.resultado-definitivo', $approvedPostulacion), false);
+        $this->get(route('postulaciones.resultado-definitivo', $approvedPostulacion))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
         $this->get(route('postulaciones.resultado', $approvedPostulacion))
             ->assertOk()
             ->assertHeader('content-type', 'application/pdf')
@@ -1466,6 +1541,123 @@ class DictaminadorWorkspaceTest extends TestCase
         );
         $this->assertDatabaseCount('postulaciones', 2);
         $this->assertDatabaseCount('notifications', 2);
+        foreach ($applicants as $applicant) {
+            $notification = $applicant->notifications()->firstOrFail();
+            $this->assertSame(
+                'El dictamen preliminar de la Comisión no resultó favorable: no resultaste beneficiado(a). Puedes presentar una inconformidad ante la Comisión Dictaminadora dentro de los 10 días naturales posteriores a esta notificación.',
+                $notification->data['mensaje'],
+            );
+        }
+
+        $this->actingAs($applicants->first())
+            ->get(route('postulaciones.show', $postulaciones->first()))
+            ->assertOk()
+            ->assertSee('Dictamen preliminar de la Comisión Dictaminadora')
+            ->assertSee('No resultó beneficiado(a)')
+            ->assertSee('Descargar PDF del dictamen preliminar');
+    }
+
+    public function test_reviewer_records_a_signed_definitive_result_after_the_appeal_period_expires(): void
+    {
+        Storage::fake('local');
+        $this->travelTo('2026-12-11 12:00:00');
+        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $otherApplicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria(['estatus' => 'Cerrada']);
+        $preliminaryPath = 'dictamenes/preliminar-no-beneficiado.pdf';
+        Storage::disk('local')->put($preliminaryPath, "%PDF-1.4\nDictamen preliminar\n%%EOF");
+        $postulacion = Postulacion::create([
+            'convocatoria_id' => $convocatoria->id,
+            'user_id' => $applicant->id,
+            'estatus' => Postulacion::STATUS_APPROVED,
+            'resultado_final' => Postulacion::FINAL_STATUS_NOT_APPROVED,
+            'documento_resultado_path' => $preliminaryPath,
+            'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+            'resultado_revisado_por' => $reviewer->id,
+            'resultado_revisado_en' => '2026-12-01 10:00:00',
+        ]);
+        $definitivePdf = fn () => UploadedFile::fake()->createWithContent(
+            'dictamen-definitivo.pdf',
+            "%PDF-1.4\nDictamen definitivo firmado\n%%EOF",
+        );
+
+        $this->actingAs($reviewer)
+            ->patch(route('dictaminador.segundo-filtro.definitive-result', $postulacion), [
+                'documento_resultado' => $definitivePdf(),
+            ])
+            ->assertSessionHasErrors('postulacion');
+        $this->assertSame([], array_values(array_diff(
+            Storage::disk('local')->allFiles('dictamenes'),
+            [$preliminaryPath],
+        )));
+
+        $this->travelTo('2026-12-12 12:00:00');
+        $this->actingAs($reviewer)
+            ->get(route('dictaminador.segundo-filtro.index'))
+            ->assertOk()
+            ->assertSee('Dictámenes definitivos pendientes')
+            ->assertSee('Expediente #'.$postulacion->id)
+            ->assertSee(route('dictaminador.segundo-filtro.postulacion', $postulacion), false);
+
+        $this->get(route('dictaminador.segundo-filtro.postulacion', $postulacion))
+            ->assertOk()
+            ->assertSee('El plazo de 10 días naturales para presentar una inconformidad concluyó')
+            ->assertSee(route('dictaminador.segundo-filtro.preliminary-result', $postulacion), false);
+
+        $this->patch(route('dictaminador.segundo-filtro.definitive-result', $postulacion), [
+            'documento_resultado' => $definitivePdf(),
+        ])
+            ->assertRedirect(route('dictaminador.segundo-filtro.index'))
+            ->assertSessionHas('status');
+
+        $postulacion->refresh();
+        $this->assertSame(Postulacion::FINAL_STATUS_NOT_APPROVED, $postulacion->resultado_final);
+        $this->assertSame($preliminaryPath, $postulacion->documento_resultado_path);
+        $this->assertSame($reviewer->id, $postulacion->resultado_definitivo_revisado_por);
+        $this->assertNotNull($postulacion->resultado_definitivo_en);
+        Storage::disk('local')->assertExists($preliminaryPath);
+        Storage::disk('local')->assertExists($postulacion->documento_resultado_definitivo_path);
+        $this->assertDatabaseHas('audit_logs', [
+            'event' => 'postulacion.definitive_result_recorded',
+            'actor_id' => $reviewer->id,
+            'user_id' => $applicant->id,
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $applicant->id,
+            'type' => 'App\\Notifications\\PostulacionActualizada',
+        ]);
+
+        $this->actingAs($applicant)
+            ->get(route('postulaciones.show', $postulacion))
+            ->assertOk()
+            ->assertSee('Dictamen definitivo de la Comisión Dictaminadora')
+            ->assertSee('La Comisión registró el dictamen definitivo firmado')
+            ->assertSee(route('postulaciones.resultado-definitivo', $postulacion), false)
+            ->assertSee(route('postulaciones.resultado', $postulacion), false);
+        $this->get(route('postulaciones.resultado-definitivo', $postulacion))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('content-disposition', 'attachment; filename="dictamen-definitivo-postulacion-'.$postulacion->id.'.pdf"');
+
+        $this->actingAs($otherApplicant)
+            ->get(route('postulaciones.resultado-definitivo', $postulacion))
+            ->assertNotFound();
+
+        $this->actingAs($reviewer)
+            ->get(route('postulaciones.resultado-definitivo', $postulacion))
+            ->assertForbidden();
+
+        $this->actingAs($applicant)
+            ->post(route('postulaciones.inconformidades.store', $postulacion), [
+                'motivo' => 'Solicito revisar el resultado.',
+                'documento' => UploadedFile::fake()->createWithContent(
+                    'inconformidad.pdf',
+                    "%PDF-1.4\nSolicitud\n%%EOF",
+                ),
+            ])
+            ->assertSessionHasErrors('inconformidad');
+        $this->assertDatabaseCount('inconformidades', 0);
     }
 
     public function test_reviewer_cannot_view_applicant_documents_until_convocatoria_closes(): void

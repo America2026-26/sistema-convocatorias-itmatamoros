@@ -21,6 +21,9 @@ class DashboardController extends Controller
                 'convocatoriasCount' => Convocatoria::count(),
                 'usersCount' => User::count(),
                 'pendingCount' => Postulacion::where('estatus', Postulacion::STATUS_PENDING)->count(),
+                'inconformidadesPendientesCount' => Inconformidad::query()
+                    ->where('estatus', Inconformidad::STATUS_PENDING)
+                    ->count(),
             ]);
         }
 

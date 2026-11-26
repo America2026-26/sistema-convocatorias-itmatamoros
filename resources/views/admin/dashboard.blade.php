@@ -25,7 +25,7 @@
             </nav>
         </header>
 
-        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <article class="rounded-2xl bg-white border border-rose-200  p-5 shadow-sm">
                 <p class="text-sm font-medium text-rose-950">Convocatorias creadas</p>
                 <p class="mt-3 text-3xl font-bold text-rose-950">{{ number_format($convocatoriasCount) }}</p>
@@ -40,6 +40,13 @@
                 <p class="text-sm font-medium text-amber-950">Postulaciones pendientes</p>
                 <p class="mt-3 text-3xl font-bold text-amber-950">{{ number_format($pendingCount) }}</p>
                 <p class="mt-1 text-xs text-amber-900">En espera de dictamen</p>
+            </article>
+            <article class="rounded-2xl border border-violet-200 bg-white p-5 shadow-sm">
+                <p class="text-sm font-medium text-violet-950">Inconformidades pendientes</p>
+                <p class="mt-3 text-3xl font-bold text-violet-950">{{ number_format($inconformidadesPendientesCount) }}</p>
+                <a href="{{ route('admin.inconformidades.index') }}" class="mt-1 inline-block text-xs font-semibold text-violet-900 hover:underline">
+                    Consultar copia y seguimiento
+                </a>
             </article>
         </div>
 
@@ -59,6 +66,11 @@
                     <span class="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">Expedientes</span>
                     <h3 class="mt-3 font-bold text-gray-950 group-hover:text-amber-900">Revisar expedientes</h3>
                     <p class="mt-1 text-sm leading-6 text-gray-600">Consulta documentos por usuario y devuélvelos para correcciones antes del dictamen.</p>
+                </a>
+                <a href="{{ route('admin.inconformidades.index') }}" class="group rounded-xl border border-gray-200 p-5 transition hover:-translate-y-0.5 hover:border-violet-300 hover:shadow-sm">
+                    <span class="inline-flex rounded-full bg-violet-100 px-2.5 py-1 text-xs font-semibold text-violet-900">Seguimiento</span>
+                    <h3 class="mt-3 font-bold text-gray-950 group-hover:text-violet-900">Copias de inconformidades</h3>
+                    <p class="mt-1 text-sm leading-6 text-gray-600">Consulta las solicitudes y resoluciones emitidas por la Comisión Dictaminadora, sin modificar sus decisiones.</p>
                 </a>
                 <a href="{{ route('admin.audit-logs.index') }}" class="group rounded-xl border border-gray-200 p-5 transition hover:-translate-y-0.5 hover:border-rose-300 hover:shadow-sm">
                     <span class="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">Actividad</span>
