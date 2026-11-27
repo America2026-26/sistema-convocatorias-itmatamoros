@@ -189,7 +189,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->get(route('convocatorias.show', $convocatoria))
             ->assertOk()
             ->assertSee($convocatoria->titulo)
-            ->assertSee('Información oficial para las personas aspirantes')
+            ->assertSee('Convocatoria Docente N°')
             ->assertSee('Las cuentas de dictaminador y administrador no pueden presentar postulaciones.')
             ->assertDontSee('Postularme');
     }
@@ -208,7 +208,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->get(route('convocatorias.show', $convocatoria))
             ->assertOk()
             ->assertSee($convocatoria->titulo)
-            ->assertSee('Información oficial para las personas aspirantes')
+            ->assertSee('Convocatoria Docente N°')
             ->assertSee('Las cuentas de dictaminador y administrador no pueden presentar postulaciones.')
             ->assertDontSee('Postularme');
     }
@@ -508,6 +508,42 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertSessionHasErrors('detalles.area_materia');
 
         $this->assertDatabaseCount('convocatorias', 0);
+    }
+
+    public function test_open_docente_convocatoria_requires_the_official_plaza_table_fields(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        unset(
+            $data['detalles']['clave_presupuestal'],
+            $data['detalles']['descripcion_plaza'],
+            $data['detalles']['horas'],
+        );
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertSessionHasErrors([
+                'detalles.clave_presupuestal',
+                'detalles.descripcion_plaza',
+                'detalles.horas',
+            ]);
+
+        $this->assertDatabaseCount('convocatorias', 0);
+    }
+
+    public function test_open_docente_convocatoria_accepts_an_official_knowledge_area(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        $data['detalles']['area_conocimiento'] = 'Arte, Arquitectura y Diseño';
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->firstOrFail();
+
+        $this->assertSame('Arte, Arquitectura y Diseño', $convocatoria->detalles_especificos['area_conocimiento']);
     }
 
     public function test_docente_convocatoria_requires_at_least_one_selected_plaza(): void
@@ -1831,9 +1867,12 @@ class DictaminadorWorkspaceTest extends TestCase
                 'lugar_emision' => 'Matamoros, Tamaulipas',
                 'fecha_emision' => today()->toDateString(),
                 'instituto' => 'Instituto Tecnológico de Matamoros',
+                'clave_presupuestal' => '14 OX E3617 00.0 XXXXXX',
+                'descripcion_plaza' => 'Profesor de carrera en Matemáticas',
                 'categoria_nivel' => 'Profesor Asociado',
                 'plazas_seleccionadas' => ['E3617'],
                 'plazas_disponibles' => 2,
+                'horas' => '20',
                 'jornada_dias' => 'Lunes a viernes',
                 'horario_laboral' => '08:00 a 16:00',
                 'salario' => '18000.00',
@@ -1867,9 +1906,12 @@ class DictaminadorWorkspaceTest extends TestCase
                     'lugar_emision' => 'Matamoros, Tamaulipas',
                     'fecha_emision' => today()->toDateString(),
                     'instituto' => 'Instituto Tecnológico de Matamoros',
+                    'clave_presupuestal' => '14 OX E3617 00.0 XXXXXX',
+                    'descripcion_plaza' => 'Profesor de carrera en Matemáticas',
                     'categoria_nivel' => 'Profesor Asociado',
                     'plazas_seleccionadas' => ['E3617'],
                     'plazas_disponibles' => 2,
+                    'horas' => '20',
                     'jornada_dias' => 'Lunes a viernes',
                     'horario_laboral' => '08:00 a 16:00',
                     'salario' => '18000.00',

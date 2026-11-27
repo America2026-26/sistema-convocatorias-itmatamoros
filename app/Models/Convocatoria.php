@@ -41,6 +41,8 @@ class Convocatoria extends Model
     ];
 
     public const KNOWLEDGE_AREAS = [
+        'Arte, Arquitectura y Diseño',
+        'Ciencias Biológicas y Agropecuarias',
         'Ciencias de la Salud',
         'Ciencias Económico-Administrativas',
         'Ciencias Exactas e Ingenierías',

@@ -313,6 +313,8 @@ class ConvocatoriaController extends Controller
         return match ([$tipoPersonal, $tipoConcurso]) {
             ['Docente', 'Abierta'] => [
                 ...$docenteHeaderRules,
+                'clave_presupuestal' => ['required', 'string', 'max:100'],
+                'descripcion_plaza' => ['required', 'string', 'max:500'],
                 'categoria_nivel' => ['required', 'string', 'max:150'],
                 'plazas_seleccionadas' => ['required', 'array', 'min:1', 'max:1'],
                 'plazas_seleccionadas.*' => [
@@ -323,6 +325,7 @@ class ConvocatoriaController extends Controller
                     Rule::notIn($reservedPlazaCodes),
                 ],
                 'plazas_disponibles' => ['required', 'integer', 'min:1', 'max:999999'],
+                'horas' => ['required', 'string', 'max:50'],
                 'jornada_dias' => ['required', 'string', 'max:150'],
                 'horario_laboral' => ['required', 'string', 'max:150'],
                 'salario' => ['required', 'numeric', 'min:0', 'max:9999999999'],

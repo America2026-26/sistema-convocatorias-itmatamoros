@@ -28,7 +28,11 @@ class ConvocatoriaPublicController extends Controller
         abort_if($convocatoria->estatus === 'Borrador', 404);
         abort_unless($convocatoria->tipo_personal === 'Docente', 404);
 
-        return Pdf::loadView('convocatorias.pdf', [
+        $view = $convocatoria->tipo_concurso === 'Abierta'
+            ? 'convocatorias.pdf-abierta'
+            : 'convocatorias.pdf';
+
+        return Pdf::loadView($view, [
             'convocatoria' => $convocatoria,
             'details' => $convocatoria->detalles_especificos ?? [],
             'documentRequirements' => $convocatoria->applicantDocumentRequirements(),

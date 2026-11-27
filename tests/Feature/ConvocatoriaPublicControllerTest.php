@@ -248,6 +248,129 @@ class ConvocatoriaPublicControllerTest extends TestCase
         $this->get(route('convocatorias.pdf', $nonDocente))->assertNotFound();
     }
 
+    public function test_open_pdf_uses_its_academic_needs_template(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => 'Abierta',
+            'detalles_especificos' => [
+                'instituto' => 'Instituto de prueba',
+                'numero_convocatoria' => 'DOC-ABIERTA-01',
+                'fecha_emision' => '2026-11-27',
+                'area_materia' => 'Matemáticas aplicadas',
+                'perfil_academico' => 'Maestría en matemáticas.',
+            ],
+        ]);
+
+        $html = view('convocatorias.pdf-abierta', [
+            'convocatoria' => $convocatoria,
+            'details' => $convocatoria->detalles_especificos,
+            'documentRequirements' => $convocatoria->applicantDocumentRequirements(),
+        ])->render();
+
+        $this->assertSame(7, substr_count($html, '<section class="page">'));
+        $this->assertStringContainsString('images/convocatorias/fondos/abierta-pagina-01.jpg', $html);
+        $this->assertStringContainsString('images/convocatorias/fondos/abierta-pagina-07.jpg', $html);
+        $this->assertStringContainsString('DOC-ABIERTA-01', $html);
+        $this->assertStringContainsString('27 de noviembre de 2026', $html);
+        $this->assertStringContainsString('Matemáticas aplicadas', $html);
+        $this->assertStringContainsString('Maestría en matemáticas.', $html);
+    }
+
+    public function test_open_pdf_download_renders_seven_letter_pages(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => 'Abierta',
+            'detalles_especificos' => [
+                'instituto' => 'Instituto de prueba',
+                'numero_convocatoria' => 'DOC-ABIERTA-01',
+                'area_materia' => 'Matemáticas aplicadas',
+                'perfil_academico' => 'Maestría en matemáticas.',
+            ],
+        ]);
+
+        $response = $this->get(route('convocatorias.pdf', $convocatoria));
+        $pdf = (string) $response->getContent();
+
+        $response->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertSame(7, preg_match_all('/\/Type\s*\/Page\b/', $pdf));
+    }
+
+    public function test_closed_pdf_uses_its_promotion_template(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'instituto' => 'Instituto de prueba',
+                'numero_convocatoria' => 'DOC-CERRADA-01',
+                'categoria_actual' => 'Profesor Asociado',
+                'categoria_aspirada' => 'Profesor Titular',
+                'clave_presupuestal' => 'CP-2026-01',
+            ],
+        ]);
+
+        $html = view('convocatorias.pdf', [
+            'convocatoria' => $convocatoria,
+            'details' => $convocatoria->detalles_especificos,
+            'documentRequirements' => $convocatoria->applicantDocumentRequirements(),
+        ])->render();
+
+        $this->assertStringContainsString('Convocatoria cerrada para promoción, compactación y regularización', $html);
+        $this->assertStringContainsString('CP-2026-01', $html);
+        $this->assertStringContainsString('Profesor Titular', $html);
+        $this->assertStringNotContainsString('FICTISIO', $html);
+    }
+
+    public function test_open_docente_detail_uses_the_official_web_template_and_shows_its_logos(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => 'Abierta',
+            'detalles_especificos' => [
+                'numero_convocatoria' => 'DOC-ABIERTA-01',
+                'lugar_emision' => 'Matamoros, Tamaulipas',
+                'fecha_emision' => '2026-11-27',
+                'instituto' => 'Instituto Tecnológico de Matamoros',
+                'clave_presupuestal' => '14 OX E3617 00.0 XXXXXX',
+                'descripcion_plaza' => 'Profesor de carrera en Matemáticas',
+                'categoria_nivel' => 'Profesor Asociado',
+                'plazas_seleccionadas' => ['E3617'],
+                'plazas_disponibles' => 1,
+                'horas' => '20',
+                'salario' => '18000.00',
+                'area_conocimiento' => 'Arte, Arquitectura y Diseño',
+                'area_materia' => 'Matemáticas',
+                'asignaturas' => ['Álgebra'],
+                'jornada_dias' => 'Lunes a viernes',
+                'horario_laboral' => '08:00 a 16:00',
+                'perfil_academico' => 'Maestría en Matemáticas.',
+                'pruebas_evaluacion' => ['Interrogatorio sobre la materia'],
+            ],
+        ]);
+
+        $this->get(route('convocatorias.show', $convocatoria))
+            ->assertOk()
+            ->assertSee('Subsecretaría de Educación Superior')
+            ->assertSee('Convocatoria Docente N° DOC-ABIERTA-01')
+            ->assertSee('Clave presupuestal de la plaza')
+            ->assertSee('14 OX E3617 00.0 XXXXXX')
+            ->assertSee('Profesor de carrera en Matemáticas')
+            ->assertSee('encabezado-educacion-tecnm.png')
+            ->assertSee('margarita-maza-2026.png')
+            ->assertSee('Arte, Arquitectura y Diseño')
+            ->assertSee('Ciencias Biológicas y Agropecuarias')
+            ->assertSee('Condiciones generales para el proceso')
+            ->assertSee('Periodos de convocatoria, trámites e inconformidades')
+            ->assertSee('Dictamen Definitivo')
+            ->assertSee('Resultados')
+            ->assertSee('Anexo 1. Consideraciones para el procedimiento en la estructura de la convocatoria')
+            ->assertSee('Anexo 2. Actividades realizadas en los Institutos Tecnológicos consideradas como experiencia profesional')
+            ->assertSee('Diseño de software')
+            ->assertSee('Responsable de la revisión de prácticas profesionales')
+            ->assertSee('Excelencia en Educación Tecnológica')
+            ->assertSee('Página 7 de 7')
+            ->assertSee('Navegación por páginas de la convocatoria');
+    }
+
     public function test_applicant_sees_submitted_convocatorias_as_applied_and_can_open_the_expedient(): void
     {
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);

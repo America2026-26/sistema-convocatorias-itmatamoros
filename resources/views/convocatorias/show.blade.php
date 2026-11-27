@@ -22,7 +22,14 @@
             </p>
         @endif
 
-        <article class="overflow-hidden border border-slate-300 bg-white shadow-lg shadow-slate-900/5">
+        @if ($convocatoria->tipo_personal === 'Docente' && $convocatoria->tipo_concurso === 'Abierta')
+            @include('convocatorias.templates.docente-abierta', [
+                'convocatoria' => $convocatoria,
+                'details' => $details,
+                'postulacionExistente' => $postulacionExistente,
+            ])
+        @else
+            <article class="overflow-hidden border border-slate-300 bg-white shadow-lg shadow-slate-900/5">
             <header class="border-b-[3px] border-rose-900 px-5 py-7 text-center sm:px-8">
                 <p class="text-xs font-bold uppercase tracking-[0.16em] text-rose-900 sm:text-sm">
                     Sistema de Convocatorias · {{ $details['instituto'] ?? 'Instituto Tecnológico' }}
@@ -107,11 +114,13 @@
                     @if ($convocatoria->tipo_personal === 'Docente')
                         <a href="{{ route('convocatorias.pdf', $convocatoria) }}"
                             class="inline-flex w-full shrink-0 items-center justify-center border border-rose-900 px-4 py-2.5 text-sm font-semibold text-rose-900 transition hover:bg-rose-50 focus:outline-none focus:ring-2 focus:ring-rose-800 focus:ring-offset-2 sm:w-auto">
-                            Descargar borrador PDF
+                            Descargar convocatoria en PDF
                         </a>
+                        
                     @endif
                 </footer>
             </div>
-        </article>
+            </article>
+        @endif
     </section>
 @endsection

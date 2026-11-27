@@ -199,6 +199,18 @@
                 <p class="mt-1 text-xs leading-5 text-gray-600">Indica cuántas vacantes comparten este mismo perfil y condiciones.</p>
             </div>
             <div>
+                <label for="detalles_clave_presupuestal_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Clave presupuestal de la plaza</label>
+                <input id="detalles_clave_presupuestal_abierta" name="detalles[clave_presupuestal]" value="{{ old('detalles.clave_presupuestal', $details['clave_presupuestal'] ?? '') }}" required maxlength="100" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_descripcion_plaza_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Descripción de la plaza</label>
+                <input id="detalles_descripcion_plaza_abierta" name="detalles[descripcion_plaza]" value="{{ old('detalles.descripcion_plaza', $details['descripcion_plaza'] ?? '') }}" required maxlength="500" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_horas_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Horas de la plaza</label>
+                <input id="detalles_horas_docente_abierta" name="detalles[horas]" value="{{ old('detalles.horas', $details['horas'] ?? '') }}" required maxlength="50" class="{{ $controlClasses }}">
+            </div>
+            <div>
                 <label for="detalles_jornada_dias_docente" class="mb-1 block text-sm font-semibold text-gray-700">Días de trabajo</label>
                 <input id="detalles_jornada_dias_docente" name="detalles[jornada_dias]" value="{{ old('detalles.jornada_dias', $details['jornada_dias'] ?? '') }}" required maxlength="150" class="{{ $controlClasses }}">
             </div>

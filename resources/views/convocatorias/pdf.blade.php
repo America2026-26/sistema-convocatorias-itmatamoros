@@ -4,49 +4,51 @@
     <meta charset="utf-8">
     <title>{{ $convocatoria->titulo }}</title>
     <style>
-        @page { margin: 34px 42px; }
-        body { color: #202124; font-family: DejaVu Sans, sans-serif; font-size: 10px; line-height: 1.45; }
+        @page { margin: 38px 46px; }
+        body { color: #242424; font-family: DejaVu Sans, sans-serif; font-size: 10px; line-height: 1.45; }
         h1, h2, h3, p { margin: 0; }
-        .header { border-bottom: 3px solid #7f1d3f; margin-bottom: 18px; padding-bottom: 12px; text-align: center; }
+        .header { border-bottom: 3px solid #7f1d3f; margin-bottom: 16px; padding-bottom: 12px; text-align: center; }
         .institution { color: #7f1d3f; font-size: 11px; font-weight: bold; text-transform: uppercase; }
-        .draft { color: #8a4b08; font-size: 9px; font-weight: bold; margin-top: 5px; }
-        .title { font-size: 15px; margin-top: 12px; text-transform: uppercase; }
-        .subtitle { color: #555; font-size: 11px; margin-top: 4px; }
-        .meta { margin: 12px 0; width: 100%; }
-        .meta td { padding: 3px 8px 3px 0; vertical-align: top; width: 50%; }
-        .section { margin-top: 16px; }
-        .section-title { background: #7f1d3f; color: #fff; font-size: 10px; font-weight: bold; padding: 6px 8px; }
+        .title { font-size: 15px; line-height: 1.4; margin-top: 12px; text-transform: uppercase; }
+        .subtitle { color: #444; font-size: 11px; margin-top: 5px; }
+        .meta { border-collapse: collapse; margin: 12px 0; width: 100%; }
+        .meta td { border: 1px solid #b8b8b8; padding: 6px 8px; vertical-align: top; width: 50%; }
+        .section { margin-top: 15px; page-break-inside: avoid; }
+        .section-title { background: #7f1d3f; color: #fff; font-size: 10px; font-weight: bold; padding: 6px 8px; text-transform: uppercase; }
         .content { padding: 8px 2px; }
-        .grid { width: 100%; border-collapse: collapse; }
-        .grid th, .grid td { border: 1px solid #b8b8b8; padding: 5px; text-align: left; vertical-align: top; }
-        .grid th { background: #f3f4f6; font-size: 9px; }
-        ul { margin: 4px 0 0; padding-left: 18px; }
+        .grid { border-collapse: collapse; margin-top: 7px; width: 100%; }
+        .grid th, .grid td { border: 1px solid #9d9d9d; padding: 5px; text-align: left; vertical-align: top; }
+        .grid th { background: #efefef; font-size: 9px; }
+        ul { margin: 5px 0 0; padding-left: 18px; }
         li { margin-bottom: 3px; }
-        .muted { color: #5b5b5b; }
-        .signature { margin-top: 36px; text-align: center; }
+        .field { margin-bottom: 6px; }
+        .signature { margin-top: 34px; page-break-inside: avoid; text-align: center; }
         .signature-line { border-top: 1px solid #555; display: inline-block; margin-bottom: 5px; padding-top: 5px; width: 240px; }
-        .notice { border: 1px solid #d6a64f; color: #694b0c; margin-top: 20px; padding: 8px; }
+        .muted { color: #555; }
+        .page-footer { border-top: 1px solid #b8b8b8; color: #666; font-size: 8px; margin-top: 22px; padding-top: 5px; text-align: center; }
     </style>
 </head>
 <body>
     <header class="header">
-        <p class="institution">Sistema de Convocatorias · {{ $details['instituto'] ?? 'Instituto Tecnológico' }}</p>
-        <p class="draft">BORRADOR DIGITAL PARA REVISIÓN Y VALIDACIÓN INSTITUCIONAL</p>
+        <p class="institution">{{ $details['instituto'] ?? 'Instituto Tecnológico o centro' }}</p>
         <h1 class="title">
-            Convocatoria {{ strtolower($convocatoria->tipo_concurso) }}
-            {{ $convocatoria->tipo_concurso === 'Abierta' ? '· Necesidades académicas' : '· Promoción, compactación y regularización' }}
+            @if ($convocatoria->tipo_concurso === 'Abierta')
+                Convocatoria abierta para necesidades académicas
+            @else
+                Convocatoria cerrada para promoción, compactación y regularización
+            @endif
         </h1>
         <p class="subtitle">{{ $convocatoria->titulo }}</p>
     </header>
 
     <table class="meta">
         <tr>
-            <td><strong>Número:</strong> {{ $details['numero_convocatoria'] ?? 'Pendiente de asignar' }}</td>
-            <td><strong>Lugar y fecha:</strong> {{ $details['lugar_emision'] ?? 'Pendiente' }}, {{ isset($details['fecha_emision']) ? \Carbon\Carbon::parse($details['fecha_emision'])->format('d/m/Y') : 'Pendiente' }}</td>
+            <td><strong>Número de convocatoria:</strong> {{ $details['numero_convocatoria'] ?? 'Pendiente de asignar' }}</td>
+            <td><strong>Lugar y fecha de emisión:</strong> {{ $details['lugar_emision'] ?? 'Pendiente' }}, {{ isset($details['fecha_emision']) ? \Carbon\Carbon::parse($details['fecha_emision'])->format('d/m/Y') : 'Pendiente' }}</td>
         </tr>
         <tr>
-            <td><strong>Instituto o centro:</strong> {{ $details['instituto'] ?? 'Pendiente' }}</td>
             <td><strong>Periodo de recepción:</strong> {{ $convocatoria->fecha_inicio->format('d/m/Y') }} al {{ $convocatoria->fecha_fin->format('d/m/Y') }}</td>
+            <td><strong>Tipo de personal:</strong> {{ $convocatoria->tipo_personal }}</td>
         </tr>
     </table>
 
@@ -58,72 +60,86 @@
                 <table class="grid">
                     <thead>
                         <tr>
-                            <th>Código de plaza</th>
+                            <th>Clave de plaza</th>
                             <th>Descripción</th>
-                            <th>Salario mensual</th>
                             <th>Categoría y nivel</th>
-                            <th>Jornada</th>
+                            <th>Jornada y horario</th>
+                            <th>Salario mensual</th>
                         </tr>
                     </thead>
                     <tbody>
                         @foreach ((array) ($details['plazas_seleccionadas'] ?? []) as $position)
                             <tr>
                                 <td>{{ $position }}</td>
-                                <td>{{ $details['area_materia'] ?? \App\Models\Convocatoria::TEACHING_POSITIONS[$position] ?? 'No especificada' }}</td>
-                                <td>{{ is_numeric($details['salario'] ?? $convocatoria->salario) ? '$'.number_format((float) ($details['salario'] ?? $convocatoria->salario), 2).' MXN' : 'No especificado' }}</td>
-                                <td>{{ $details['categoria_nivel'] ?? 'No especificada' }}</td>
+                                <td>{{ \App\Models\Convocatoria::TEACHING_POSITIONS[$position] ?? 'No especificada' }}</td>
+                                <td>{{ $details['categoria_nivel'] ?? $convocatoria->categoria_nivel }}</td>
                                 <td>{{ $details['jornada_dias'] ?? '' }} · {{ $details['horario_laboral'] ?? '' }}</td>
+                                <td>${{ number_format((float) ($details['salario'] ?? $convocatoria->salario ?? 0), 2) }} MXN</td>
                             </tr>
                         @endforeach
                     </tbody>
                 </table>
             @else
-                <p><strong>Plazas disponibles:</strong> {{ $details['plazas_disponibles'] ?? 'No especificadas' }}</p>
+                <p><strong>Procesos disponibles:</strong>
+                    @foreach ($convocatoria->availableClosedProcesses() as $process)
+                        {{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] }}@if (! $loop->last), @endif
+                    @endforeach
+                </p>
                 <table class="grid">
                     <thead>
                         <tr>
                             <th>Clave presupuestal</th>
                             <th>Descripción de la plaza</th>
-                            <th>Salario mensual</th>
-                            <th>Categoría y nivel</th>
+                            <th>Categoría actual</th>
+                            <th>Categoría aspirada</th>
                             <th>Horas</th>
+                            <th>Salario mensual</th>
                         </tr>
                     </thead>
                     <tbody>
                         <tr>
                             <td>{{ $details['clave_presupuestal'] ?? 'No especificada' }}</td>
                             <td>{{ $details['descripcion_plaza'] ?? 'No especificada' }}</td>
-                            <td>{{ is_numeric($details['salario'] ?? $convocatoria->salario) ? '$'.number_format((float) ($details['salario'] ?? $convocatoria->salario), 2).' MXN' : 'No especificado' }}</td>
+                            <td>{{ $details['categoria_actual'] ?? 'No especificada' }}</td>
                             <td>{{ $details['categoria_aspirada'] ?? $convocatoria->categoria_nivel }}</td>
                             <td>{{ $details['horas'] ?? 'No especificadas' }}</td>
+                            <td>${{ number_format((float) ($details['salario'] ?? $convocatoria->salario ?? 0), 2) }} MXN</td>
                         </tr>
                     </tbody>
                 </table>
-                <p class="content"><strong>Procesos disponibles:</strong>
-                    @foreach ($convocatoria->availableClosedProcesses() as $process)
-                        {{ \App\Models\Convocatoria::CLOSED_PROCESS_TYPES[$process] }}@if (! $loop->last), @endif
-                    @endforeach
-                </p>
+                <p class="field" style="margin-top: 7px"><strong>Plazas disponibles:</strong> {{ $details['plazas_disponibles'] ?? 'No especificadas' }}</p>
             @endif
         </div>
     </div>
 
     @if ($convocatoria->tipo_concurso === 'Abierta')
         <div class="section">
-            <h2 class="section-title">Área, perfil y evaluación</h2>
+            <h2 class="section-title">Necesidades académicas y perfil requerido</h2>
             <div class="content">
-                <p><strong>Área de conocimiento:</strong> {{ $details['area_conocimiento'] ?? 'No especificada' }}</p>
-                <p><strong>Disciplina:</strong> {{ $details['area_materia'] ?? 'No especificada' }}</p>
-                <p><strong>Asignaturas:</strong></p>
+                <p class="field"><strong>Área de conocimiento:</strong> {{ $details['area_conocimiento'] ?? 'No especificada' }}</p>
+                <p class="field"><strong>Disciplina:</strong> {{ $details['area_materia'] ?? 'No especificada' }}</p>
+                <p class="field"><strong>Asignaturas:</strong></p>
                 <ul>
                     @foreach ((array) ($details['asignaturas'] ?? []) as $subject)
                         <li>{{ $subject }}</li>
                     @endforeach
                 </ul>
-                <p><strong>Adscripción:</strong> {{ $details['adscripcion'] ?? 'No especificada' }} · <strong>Departamento:</strong> {{ $details['departamento_adscripcion'] ?? 'No especificado' }}</p>
-                <p><strong>Perfil profesional:</strong> {{ $details['perfil_academico'] ?? 'No especificado' }}</p>
-                <p><strong>Requisitos reglamentarios:</strong> {{ $details['requisitos_reglamentarios'] ?? 'No especificados' }}</p>
-                <p><strong>Evaluación:</strong> {{ isset($details['fecha_evaluacion']) ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y') : 'Pendiente' }} a las {{ $details['hora_evaluacion'] ?? 'Pendiente' }} en {{ $details['lugar_evaluacion'] ?? 'lugar por confirmar' }}.</p>
+                <p class="field"><strong>Adscripción:</strong> {{ $details['adscripcion'] ?? 'No especificada' }}</p>
+                <p class="field"><strong>Departamento:</strong> {{ $details['departamento_adscripcion'] ?? 'No especificado' }}</p>
+                <p class="field"><strong>Perfil académico requerido:</strong> {{ $details['perfil_academico'] ?? 'No especificado' }}</p>
+                <p class="field"><strong>Requisitos reglamentarios:</strong> {{ $details['requisitos_reglamentarios'] ?? 'No especificados' }}</p>
+                @if (filled($details['documentacion_obligatoria'] ?? null))
+                    <p class="field"><strong>Documentación obligatoria adicional:</strong> {{ $details['documentacion_obligatoria'] }}</p>
+                @endif
+            </div>
+        </div>
+
+        <div class="section">
+            <h2 class="section-title">Evaluación</h2>
+            <div class="content">
+                <p><strong>Fecha:</strong> {{ isset($details['fecha_evaluacion']) ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y') : 'Pendiente' }}</p>
+                <p><strong>Hora:</strong> {{ $details['hora_evaluacion'] ?? 'Pendiente' }}</p>
+                <p><strong>Lugar:</strong> {{ $details['lugar_evaluacion'] ?? 'Pendiente' }}</p>
                 <ul>
                     @foreach ((array) ($details['pruebas_evaluacion'] ?? []) as $test)
                         <li>{{ $test }}</li>
@@ -133,13 +149,14 @@
         </div>
     @else
         <div class="section">
-            <h2 class="section-title">Bases del proceso cerrado</h2>
+            <h2 class="section-title">Bases del proceso</h2>
             <div class="content">
-                <p><strong>Categoría actual:</strong> {{ $details['categoria_actual'] ?? 'No especificada' }} · <strong>Categoría aspirada:</strong> {{ $details['categoria_aspirada'] ?? 'No especificada' }}</p>
-                <p><strong>Fecha y lugar de evaluación:</strong> {{ isset($details['fecha_evaluacion']) ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y') : 'Pendiente' }}, {{ $details['hora_evaluacion'] ?? 'Pendiente' }}, {{ $details['lugar_evaluacion'] ?? 'Pendiente' }}</p>
-                <p><strong>Antigüedad mínima:</strong> {{ $details['antiguedad_minima_meses'] ?? 'No especificada' }} meses.</p>
-                <p><strong>Constancias de mérito:</strong> {{ $details['constancias_merito'] ?? 'No especificadas' }}</p>
-                <p><strong>Comisión dictaminadora:</strong> {{ $details['comision_dictaminadora'] ?? 'No especificada' }}</p>
+                <p class="field"><strong>Fecha de evaluación:</strong> {{ isset($details['fecha_evaluacion']) ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y') : 'Pendiente' }}</p>
+                <p class="field"><strong>Hora:</strong> {{ $details['hora_evaluacion'] ?? 'Pendiente' }}</p>
+                <p class="field"><strong>Lugar:</strong> {{ $details['lugar_evaluacion'] ?? 'Pendiente' }}</p>
+                <p class="field"><strong>Antigüedad mínima:</strong> {{ $details['antiguedad_minima_meses'] ?? 'No especificada' }} meses.</p>
+                <p class="field"><strong>Constancias de mérito:</strong> {{ $details['constancias_merito'] ?? 'No especificadas' }}</p>
+                <p class="field"><strong>Comisión dictaminadora:</strong> {{ $details['comision_dictaminadora'] ?? 'No especificada' }}</p>
             </div>
         </div>
     @endif
@@ -151,18 +168,12 @@
                 @foreach ($documentRequirements as $document)
                     <li><strong>{{ $document['label'] }}:</strong> {{ $document['description'] }}</li>
                 @endforeach
-                @if ($convocatoria->tipo_concurso === 'Abierta' && filled($details['documentacion_obligatoria'] ?? null))
-                    <li><strong>Requisitos adicionales:</strong> {{ $details['documentacion_obligatoria'] }}</li>
-                @endif
             </ul>
-            @if (filled($convocatoria->requisitos_especificos))
-                <p class="content"><strong>Información adicional:</strong> {{ $convocatoria->requisitos_especificos }}</p>
-            @endif
         </div>
     </div>
 
     <div class="section">
-        <h2 class="section-title">Periodos y resultados</h2>
+        <h2 class="section-title">Vigencia y comunicación de resultados</h2>
         <div class="content">
             <p>La recepción de documentación se realizará dentro del periodo señalado. La Comisión Dictaminadora comunicará a las personas participantes las fechas, horas y lugares aplicables al proceso de evaluación.</p>
             <ul>
@@ -171,16 +182,20 @@
                 <li>Se podrá solicitar revisión dentro de los 10 días naturales posteriores al dictamen preliminar.</li>
                 <li>El proceso y sus resultados deberán concluir dentro de los 60 días naturales desde la publicación.</li>
             </ul>
+            @if (filled($convocatoria->requisitos_especificos))
+                <p class="field" style="margin-top: 7px"><strong>Información adicional:</strong> {{ $convocatoria->requisitos_especificos }}</p>
+            @endif
         </div>
     </div>
 
-    <p class="muted">El proceso se sujetará a la normativa laboral e institucional vigente. El área responsable debe verificar las referencias normativas y los términos aplicables antes de publicar.</p>
+    <p class="muted">El proceso se sujetará a la normativa laboral e institucional vigente.</p>
 
     <div class="signature">
         <span class="signature-line">Nombre, firma y sello de la Dirección</span>
-        <!-- <p>{{ $details['instituto'] ?? 'Instituto Tecnológico o centro' }}</p> -->
     </div>
 
-    <p class="notice">PDF FICTISIO</p>
+    <footer class="page-footer">
+        {{ $details['instituto'] ?? 'Instituto Tecnológico o centro' }} · Convocatoria {{ $details['numero_convocatoria'] ?? $convocatoria->id }}
+    </footer>
 </body>
 </html>
