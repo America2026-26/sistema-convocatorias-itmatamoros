@@ -76,6 +76,6 @@ class CalendarioController extends Controller
     {
         $user = $request->user();
 
-        return $user instanceof User && $user->role === User::ROLE_ADMIN;
+        return $user instanceof User && $user->hasAdministrativeAccess();
     }
 }

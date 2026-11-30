@@ -23,7 +23,7 @@
                         </svg>
                         <span>Panel</span>
                     </a>
-                    @if (auth()->user()->isAdmin())
+                    @if (auth()->user()->hasAdministrativeAccess())
                         <a href="{{ route('admin.convocatorias.index') }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
@@ -239,15 +239,13 @@
                         </div>
                     @endif
 
-                    @if (
-                            auth()->user()->role === \App\Models\User::ROLE_ADMIN
-                        )
+                    @if (auth()->user()->hasAdministrativeAccess())
                         <div class="hidden min-w-0 items-center gap-2 lg:flex">
                             <span class="max-w-[12rem] truncate text-xs text-white/80">
                                 {{ auth()->user()->name }}
                             </span>
                             <span class="shrink-0 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white">
-                                Administrador
+                                {{ auth()->user()->roleLabel() }}
                             </span>
                         </div>
                     @endif
@@ -354,7 +352,7 @@
                 </svg>
                 <span>Mi panel</span>
             </a>
-            @if (auth()->user()->isAdmin())
+            @if (auth()->user()->hasAdministrativeAccess())
                 <a href="{{ route('admin.convocatorias.index') }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">

@@ -60,6 +60,17 @@
                     </div>
                 </div>
 
+                <div>
+                    <label for="sexo" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Sexo</label>
+                    <select id="sexo" name="sexo" required
+                        class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-rose-900 focus:outline-none">
+                        <option value="">Selecciona una opción</option>
+                        @foreach (\App\Models\User::SEX_LABELS as $sex => $label)
+                            <option value="{{ $sex }}" @selected(old('sexo') === $sex)>{{ $label }}</option>
+                        @endforeach
+                    </select>
+                </div>
+
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                         <label for="curp" class="block text-xs font-semibold text-gray-700 uppercase mb-1">CURP</label>

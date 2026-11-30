@@ -60,6 +60,39 @@ class CalendarioEventoControllerTest extends TestCase
         $this->assertDatabaseMissing('calendario_eventos', ['id' => $event->id]);
     }
 
+    public function test_human_resources_can_manage_calendar_events(): void
+    {
+        $this->travelTo('2026-11-14 12:00:00');
+        $humanResources = User::factory()->create(['role' => User::ROLE_HR]);
+        $calendarUrl = route('calendario.institucional', ['mes' => '2026-11']);
+
+        $this->actingAs($humanResources)
+            ->get($calendarUrl)
+            ->assertOk()
+            ->assertSee('Agregar evento');
+
+        $this->from($calendarUrl)
+            ->post(route('calendario.eventos.store'), [
+                'titulo' => 'Evento de Recursos Humanos',
+                'fecha' => '2026-11-20',
+                'mes' => '2026-11',
+            ])
+            ->assertRedirect($calendarUrl);
+
+        $event = CalendarioEvento::query()->where('titulo', 'Evento de Recursos Humanos')->firstOrFail();
+
+        $this->patch(route('calendario.eventos.update', $event), [
+            'titulo' => 'Evento actualizado por Recursos Humanos',
+            'fecha' => '2026-11-21',
+            'mes' => '2026-11',
+        ])->assertRedirect($calendarUrl);
+
+        $this->delete(route('calendario.eventos.destroy', $event), ['mes' => '2026-11'])
+            ->assertRedirect($calendarUrl);
+
+        $this->assertDatabaseMissing('calendario_eventos', ['id' => $event->id]);
+    }
+
     public function test_event_mutations_support_json_requests_without_redirects(): void
     {
         $this->travelTo('2026-11-14 12:00:00');

@@ -37,6 +37,7 @@ class RegisteredUserController extends Controller
             'nombre' => ['required', 'string', 'max:100'],
             'apellido_paterno' => ['required', 'string', 'max:100'],
             'apellido_materno' => ['required', 'string', 'max:100'],
+            'sexo' => ['required', Rule::in(User::SEXES)],
             'curp' => ['required', 'alpha_num', 'size:18', 'unique:users,curp'],
             'rfc' => ['required', 'alpha_num', 'min:12', 'max:13', 'unique:users,rfc'],
             'tipo_usuario' => ['required', Rule::in(User::APPLICANT_TYPES)],

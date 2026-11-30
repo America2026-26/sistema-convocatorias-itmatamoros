@@ -27,6 +27,7 @@ class DatabaseSeederTest extends TestCase
             $user = User::query()->where('email', $email)->firstOrFail();
 
             $this->assertSame($role, $user->role);
+            $this->assertContains($user->sexo, User::SEXES);
             $this->assertTrue(Hash::check('12345678', $user->password));
         }
 

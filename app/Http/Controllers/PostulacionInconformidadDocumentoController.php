@@ -21,7 +21,10 @@ class PostulacionInconformidadDocumentoController extends Controller
         if ($role === User::ROLE_USER) {
             abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
         } else {
-            abort_unless(in_array($role, [User::ROLE_ADMIN, User::ROLE_REVIEWER], true), 403);
+            abort_unless(
+                $request->user()->hasAdministrativeAccess() || $role === User::ROLE_REVIEWER,
+                403,
+            );
         }
 
         $inconformidad = $postulacion->inconformidad()->firstOrFail();
@@ -87,7 +90,10 @@ class PostulacionInconformidadDocumentoController extends Controller
                 404,
             );
         } else {
-            abort_unless(in_array($role, [User::ROLE_ADMIN, User::ROLE_REVIEWER], true), 403);
+            abort_unless(
+                $request->user()->hasAdministrativeAccess() || $role === User::ROLE_REVIEWER,
+                403,
+            );
         }
 
         if ($role === User::ROLE_REVIEWER) {

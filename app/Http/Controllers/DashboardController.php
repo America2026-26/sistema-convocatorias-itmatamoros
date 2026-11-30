@@ -16,7 +16,7 @@ class DashboardController extends Controller
     {
         $user = request()->user();
 
-        if ($user->role === User::ROLE_ADMIN) {
+        if ($user->hasAdministrativeAccess()) {
             return view('admin.dashboard', [
                 'convocatoriasCount' => Convocatoria::count(),
                 'usersCount' => User::count(),
@@ -24,6 +24,7 @@ class DashboardController extends Controller
                 'inconformidadesPendientesCount' => Inconformidad::query()
                     ->where('estatus', Inconformidad::STATUS_PENDING)
                     ->count(),
+                'isHumanResources' => $user->isHumanResources(),
             ]);
         }
 

@@ -1,5 +1,24 @@
 import './calendario.js';
 
+const templateDialog = document.querySelector('[data-template-dialog]');
+
+if (templateDialog instanceof HTMLDialogElement) {
+    const openButton = document.querySelector('[data-template-dialog-open]');
+    const closeButton = templateDialog.querySelector('[data-template-dialog-close]');
+
+    openButton?.addEventListener('click', () => {
+        templateDialog.showModal();
+    });
+
+    closeButton?.addEventListener('click', () => {
+        templateDialog.close();
+    });
+
+    if (templateDialog.hasAttribute('data-template-dialog-open-on-load')) {
+        templateDialog.showModal();
+    }
+}
+
 const menuToggle = document.querySelector('[data-navbar-toggle]');
 const mobileMenu = document.querySelector('[data-navbar-menu]');
 

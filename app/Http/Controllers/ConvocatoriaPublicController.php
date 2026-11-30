@@ -26,16 +26,22 @@ class ConvocatoriaPublicController extends Controller
     public function downloadPdf(Convocatoria $convocatoria): Response
     {
         abort_if($convocatoria->estatus === 'Borrador', 404);
-        abort_unless($convocatoria->tipo_personal === 'Docente', 404);
+        abort_unless(
+            in_array($convocatoria->tipo_personal, ['Docente', 'No docente'], true)
+                && in_array($convocatoria->tipo_concurso, ['Abierta', 'Cerrada'], true),
+            404,
+        );
 
-        $view = $convocatoria->tipo_concurso === 'Abierta'
-            ? 'convocatorias.pdf-abierta'
-            : 'convocatorias.pdf';
+        $view = match ($convocatoria->tipo_concurso) {
+            'Abierta' => 'convocatorias.pdf-abierta',
+            'Cerrada' => 'convocatorias.pdfCerrada',
+        };
 
         return Pdf::loadView($view, [
             'convocatoria' => $convocatoria,
             'details' => $convocatoria->detalles_especificos ?? [],
             'documentRequirements' => $convocatoria->applicantDocumentRequirements(),
+            'pdfMode' => true,
         ])
             ->setPaper('letter', 'portrait')
             ->download('convocatoria-'.$convocatoria->id.'.pdf');

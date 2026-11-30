@@ -239,13 +239,193 @@ class ConvocatoriaPublicControllerTest extends TestCase
         ];
     }
 
-    public function test_draft_and_non_docente_convocatorias_cannot_download_a_pdf(): void
+    public function test_draft_convocatorias_are_hidden_and_closed_non_docente_convocatorias_download_pdf(): void
     {
         $draft = $this->createConvocatoria(['estatus' => 'Borrador']);
-        $nonDocente = $this->createConvocatoria(['tipo_personal' => 'No docente']);
+        $closedNonDocente = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'grupo_puesto' => 'Administrativo',
+                'categoria_vacante' => 'Nivel 4',
+                'factor_aptitud' => 'Evaluación de aptitud.',
+                'factor_conocimientos' => 'Cursos internos acreditados.',
+                'factor_disciplina' => 'Historial disciplinario.',
+                'factor_puntualidad' => 'Registro de puntualidad.',
+            ],
+        ]);
 
         $this->get(route('convocatorias.pdf', $draft))->assertNotFound();
-        $this->get(route('convocatorias.pdf', $nonDocente))->assertNotFound();
+
+        $response = $this->get(route('convocatorias.pdf', $closedNonDocente));
+        $pdf = (string) $response->getContent();
+
+        $response->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertSame(7, preg_match_all('/\/Type\s*\/Page\b/', $pdf));
+    }
+
+    public function test_closed_non_docente_detail_uses_the_paginated_template_and_pdf_link(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'numero_convocatoria' => 'ND-CERRADA-01',
+                'grupo_puesto' => 'Administrativo',
+                'categoria_vacante' => 'Nivel 4',
+                'antiguedad_minima_meses' => 6,
+                'factor_aptitud' => 'Evaluación de aptitud.',
+            ],
+        ]);
+
+        $response = $this->get(route('convocatorias.show', $convocatoria));
+        $html = (string) $response->getContent();
+
+        $response->assertOk()
+            ->assertSee('Navegación por páginas de la convocatoria cerrada')
+            ->assertSee('Convocatoria No docente N°')
+            ->assertSee('ND-CERRADA-01')
+            ->assertSee('GRUPO DEL PUESTO')
+            ->assertSee('Factor de aptitud')
+            ->assertSee('Anexo 2.- Documentación requerida para el personal no docente.')
+            ->assertSee('Descargar convocatoria en PDF')
+            ->assertSee(route('convocatorias.pdf', $convocatoria), false)
+            ->assertDontSee('TABLA DE PROMOCIONES EN CONVOCATORIA CERRADA PARA PERSONAL DOCENTE')
+            ->assertDontSee('E3XXX')
+            ->assertDontSee('Aquí incluir el texto');
+        $this->assertSame(7, substr_count($html, 'class="page"'));
+    }
+
+    public function test_closed_docente_detail_uses_the_reference_template_with_dynamic_data(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_concurso' => 'Cerrada',
+            'detalles_especificos' => [
+                'numero_convocatoria' => 'DOC-CERRADA-02',
+                'instituto' => 'Instituto Tecnológico de Prueba',
+                'clave_presupuestal' => 'E3817',
+                'descripcion_plaza' => 'Profesor de carrera',
+                'categoria_aspirada' => 'Profesor Titular',
+                'requisitos_reglamentarios' => 'Cumplir los requisitos de la categoría.',
+            ],
+        ]);
+
+        $response = $this->get(route('convocatorias.show', $convocatoria));
+        $html = (string) $response->getContent();
+
+        $response->assertOk()
+            ->assertSee('Navegación por páginas de la convocatoria cerrada')
+            ->assertSee('DOC-CERRADA-02')
+            ->assertSee('Instituto Tecnológico de Prueba')
+            ->assertSee('E3817')
+            ->assertSee('Profesor Titular')
+            ->assertSee('Cumplir los requisitos de la categoría.')
+            ->assertSee('I. Reglamentarios:')
+            ->assertSee('Aquí incluir el texto de equidad de género sobre no pedir exámenes etc.')
+            ->assertSee('images/convocatorias/encabezado-educacion-tecnm.png')
+            ->assertSee(route('convocatorias.pdf', $convocatoria), false)
+            ->assertDontSee('E3XXX')
+            ->assertDontSee('XXX,XX');
+        $this->assertSame(7, substr_count($html, 'class="page"'));
+    }
+
+    public function test_open_non_docente_pdf_uses_the_open_template_and_includes_position_requirements(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Abierta',
+            'categoria_nivel' => 'Nivel administrativo 6',
+            'plaza_disponible' => 2,
+            'jornada_horario' => 'Lunes a viernes, 08:00 a 16:00',
+            'salario' => 18500,
+            'requisitos_especificos' => 'Disponibilidad para viajar.',
+            'detalles_especificos' => [
+                'numero_convocatoria' => 'ND-ABIERTA-01',
+                'instituto' => 'Instituto Tecnológico de Prueba',
+                'grupo_puesto' => 'Administrativo',
+                'categoria_nivel' => 'Nivel administrativo 6',
+                'plazas_disponibles' => 2,
+                'salario' => '18500.00',
+                'jornada_horario' => 'Lunes a viernes, 08:00 a 16:00',
+                'adscripcion' => 'Departamento de Recursos Humanos',
+                'escolaridad_minima' => 'Licenciatura terminada',
+                'competencias' => 'Manejo de expedientes y paquetería de oficina',
+                'requisitos_ingreso' => 'Cumplir con el reglamento institucional',
+            ],
+        ]);
+
+        $html = view('convocatorias.pdf-abierta', [
+            'convocatoria' => $convocatoria,
+            'details' => $convocatoria->detalles_especificos,
+            'documentRequirements' => $convocatoria->applicantDocumentRequirements(),
+        ])->render();
+
+        $this->assertSame(7, substr_count($html, '<section class="page">'));
+        $this->assertStringContainsString('Convocatoria No Docente N° ND-ABIERTA-01', $html);
+        $this->assertStringContainsString('Grupo del puesto', $html);
+        $this->assertStringContainsString('Administrativo', $html);
+        $this->assertStringContainsString('Licenciatura terminada', $html);
+        $this->assertStringContainsString('Manejo de expedientes y paquetería de oficina', $html);
+        $this->assertStringContainsString('Solicitud de empleo o Curriculum Vitae en PDF', $html);
+        $this->assertStringNotContainsString('Anexo 2. Actividades realizadas', $html);
+        $this->assertStringNotContainsString('Artículo 129', $html);
+    }
+
+    public function test_open_non_docente_convocatoria_can_download_its_seven_page_pdf(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Abierta',
+            'detalles_especificos' => [
+                'grupo_puesto' => 'Servicios generales',
+                'categoria_nivel' => 'Nivel 4',
+                'escolaridad_minima' => 'Bachillerato',
+                'competencias' => 'Atención al público',
+                'requisitos_ingreso' => 'Disponibilidad de horario',
+            ],
+        ]);
+
+        $response = $this->get(route('convocatorias.pdf', $convocatoria));
+        $pdf = (string) $response->getContent();
+
+        $response->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertSame(7, preg_match_all('/\/Type\s*\/Page\b/', $pdf));
+    }
+
+    public function test_open_non_docente_detail_uses_the_open_template_and_shows_the_pdf_download_link(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Abierta',
+            'requisitos_especificos' => 'Disponibilidad para rolar turnos.',
+            'detalles_especificos' => [
+                'numero_convocatoria' => 'ND-WEB-01',
+                'instituto' => 'Instituto Tecnológico de Prueba',
+                'grupo_puesto' => 'Servicios generales',
+                'categoria_nivel' => 'Nivel 4',
+                'plazas_disponibles' => 2,
+                'jornada_horario' => 'Turno matutino',
+                'escolaridad_minima' => 'Bachillerato',
+                'competencias' => 'Atención al público',
+                'requisitos_ingreso' => 'Disponibilidad de horario',
+            ],
+        ]);
+
+        $this->get(route('convocatorias.show', $convocatoria))
+            ->assertOk()
+            ->assertSee('Descargar convocatoria en PDF')
+            ->assertSee(route('convocatorias.pdf', $convocatoria), false)
+            ->assertSee('Navegación por páginas de la convocatoria')
+            ->assertSee('Convocatoria No Docente N° ND-WEB-01')
+            ->assertSee('Grupo del puesto')
+            ->assertSee('Bachillerato')
+            ->assertSee('Atención al público')
+            ->assertSee('Disponibilidad para rolar turnos.')
+            ->assertSee('Solicitud de empleo o Curriculum Vitae en PDF')
+            ->assertDontSee('Artículo 129')
+            ->assertDontSee('Anexo 2. Actividades realizadas');
     }
 
     public function test_open_pdf_uses_its_academic_needs_template(): void
@@ -268,8 +448,8 @@ class ConvocatoriaPublicControllerTest extends TestCase
         ])->render();
 
         $this->assertSame(7, substr_count($html, '<section class="page">'));
-        $this->assertStringContainsString('images/convocatorias/fondos/abierta-pagina-01.jpg', $html);
-        $this->assertStringContainsString('images/convocatorias/fondos/abierta-pagina-07.jpg', $html);
+        $this->assertStringContainsString('images/convocatorias/encabezado-completo-pdf.png', $html);
+        $this->assertStringContainsString('Convocatoria Docente N° DOC-ABIERTA-01', $html);
         $this->assertStringContainsString('DOC-ABIERTA-01', $html);
         $this->assertStringContainsString('27 de noviembre de 2026', $html);
         $this->assertStringContainsString('Matemáticas aplicadas', $html);
@@ -309,15 +489,24 @@ class ConvocatoriaPublicControllerTest extends TestCase
             ],
         ]);
 
-        $html = view('convocatorias.pdf', [
+        $response = $this->get(route('convocatorias.pdf', $convocatoria));
+        $pdf = (string) $response->getContent();
+
+        $response->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $this->assertSame(7, preg_match_all('/\/Type\s*\/Page\b/', $pdf));
+
+        $html = view('convocatorias.pdfCerrada', [
             'convocatoria' => $convocatoria,
             'details' => $convocatoria->detalles_especificos,
             'documentRequirements' => $convocatoria->applicantDocumentRequirements(),
+            'pdfMode' => true,
         ])->render();
 
-        $this->assertStringContainsString('Convocatoria cerrada para promoción, compactación y regularización', $html);
+        $this->assertStringContainsString('CONVOCATORIA CERRADA', $html);
         $this->assertStringContainsString('CP-2026-01', $html);
         $this->assertStringContainsString('Profesor Titular', $html);
+        $this->assertSame(7, substr_count($html, 'class="page"'));
         $this->assertStringNotContainsString('FICTISIO', $html);
     }
 

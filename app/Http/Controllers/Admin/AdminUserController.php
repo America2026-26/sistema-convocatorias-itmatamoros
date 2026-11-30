@@ -161,6 +161,7 @@ class AdminUserController extends Controller
             'nombre' => ['required', 'string', 'max:100'],
             'apellido_paterno' => ['required', 'string', 'max:100'],
             'apellido_materno' => ['required', 'string', 'max:100'],
+            'sexo' => ['required', Rule::in(User::SEXES)],
             'curp' => [
                 'exclude_unless:role,'.User::ROLE_USER,
                 'required',
@@ -236,6 +237,7 @@ class AdminUserController extends Controller
             'tipo_usuario',
             'plaza_jornada',
             'role',
+            'sexo',
         ]);
     }
 }

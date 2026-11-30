@@ -3,8 +3,11 @@
 use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\ConvocatoriaController as AdminConvocatoriaController;
+use App\Http\Controllers\Admin\ConvocatoriaExcelController;
+use App\Http\Controllers\Admin\ConvocatoriaPlantillaController;
 use App\Http\Controllers\Admin\InconformidadController as AdminInconformidadController;
 use App\Http\Controllers\Admin\PostulacionController as AdminPostulacionController;
+use App\Http\Controllers\Admin\ReportController as AdminReportController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\CalendarioController;
@@ -178,10 +181,32 @@ Route::middleware('auth')->group(function () {
             ->name('postulaciones.store');
     });
 
-    Route::prefix('admin')->name('admin.')->middleware('role:'.User::ROLE_ADMIN)->group(function () {
+    Route::prefix('admin')->name('admin.')->middleware('role:'.implode(',', User::ADMINISTRATIVE_ROLES))->group(function () {
         Route::get('/dashboard', [DashboardController::class, 'show'])->name('dashboard');
+        Route::get('/plantillas-convocatoria', [ConvocatoriaPlantillaController::class, 'index'])
+            ->name('convocatoria-plantillas.index');
+        Route::post('/plantillas-convocatoria', [ConvocatoriaPlantillaController::class, 'store'])
+            ->name('convocatoria-plantillas.store');
+        Route::get('/plantillas-convocatoria/{plantilla}/docx', [ConvocatoriaPlantillaController::class, 'downloadDocx'])
+            ->name('convocatoria-plantillas.docx');
+        Route::get('/plantillas-convocatoria/{plantilla}/pdf', [ConvocatoriaPlantillaController::class, 'downloadPdf'])
+            ->name('convocatoria-plantillas.pdf');
+        Route::get('/convocatorias/{convocatoria}/archivos-excel', [ConvocatoriaExcelController::class, 'index'])
+            ->name('convocatorias.excels.index');
+        Route::post('/convocatorias/{convocatoria}/archivos-excel', [ConvocatoriaExcelController::class, 'store'])
+            ->name('convocatorias.excels.store');
+        Route::get('/convocatorias/{convocatoria}/archivos-excel/{archivo}/descargar', [ConvocatoriaExcelController::class, 'download'])
+            ->name('convocatorias.excels.download');
         Route::resource('convocatorias', AdminConvocatoriaController::class)
             ->except('show');
+        Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
+        Route::resource('users', AdminUserController::class)
+            ->except(['index', 'show'])
+            ->middleware('role:'.User::ROLE_ADMIN);
+        Route::get('/reportes/anual.pdf', [AdminReportController::class, 'annual'])
+            ->name('reports.annual');
+        Route::get('/reportes/semestral.pdf', [AdminReportController::class, 'semester'])
+            ->name('reports.semester');
         Route::get('/expedientes', [AdminPostulacionController::class, 'index'])
             ->name('postulaciones.index');
         Route::get('/inconformidades', [AdminInconformidadController::class, 'index'])
@@ -198,7 +223,6 @@ Route::middleware('auth')->group(function () {
             ->name('postulaciones.documento-requerido');
         Route::get('/expedientes/{postulacion}/inconformidad-documento', [PostulacionInconformidadDocumentoController::class, 'show'])
             ->name('postulaciones.inconformidades.documento');
-        Route::resource('users', AdminUserController::class)->except('show');
         Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('audit-logs.index');
     });
 
@@ -250,7 +274,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/mi-expediente/estado', [ExpedienteController::class, 'estado'])->name('expediente.estado');
         Route::get('/calendario-institucional', [CalendarioController::class, 'index'])->name('calendario.institucional');
 
-        Route::middleware('role:'.User::ROLE_ADMIN)->group(function () {
+        Route::middleware('role:'.implode(',', User::ADMINISTRATIVE_ROLES))->group(function () {
             Route::post('/calendario-institucional/eventos', [CalendarioEventoController::class, 'store'])
                 ->name('calendario.eventos.store');
             Route::patch('/calendario-institucional/eventos/{evento}', [CalendarioEventoController::class, 'update'])

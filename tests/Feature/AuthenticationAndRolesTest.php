@@ -18,7 +18,10 @@ class AuthenticationAndRolesTest extends TestCase
             ->assertOk()
             ->assertSee('Plaza de Jornada')
             ->assertSee('Selecciona una plaza docente')
-            ->assertSee('E3817');
+            ->assertSee('E3817')
+            ->assertSee('name="sexo"', false)
+            ->assertSee('Hombre')
+            ->assertSee('Mujer');
     }
 
     public function test_password_visibility_controls_are_available_on_all_account_forms(): void
@@ -54,6 +57,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
             'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_WOMAN,
             'curp' => 'abcd001231hdfxxx01',
             'rfc' => 'abc001231xyz',
             'tipo_usuario' => 'aspirante_docente',
@@ -68,6 +72,7 @@ class AuthenticationAndRolesTest extends TestCase
 
         $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
         $this->assertSame('Ana López Ruiz', $user->name);
+        $this->assertSame(User::SEX_WOMAN, $user->sexo);
         $this->assertSame('ABCD001231HDFXXX01', $user->curp);
         $this->assertSame('ABC001231XYZ', $user->rfc);
         $this->assertSame('aspirante_docente', $user->tipo_usuario);
@@ -87,6 +92,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
             'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_MAN,
             'curp' => 'abcd001231hdfxxx01',
             'rfc' => 'abc001231xyz',
             'tipo_usuario' => 'aspirante_docente',
@@ -114,6 +120,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
             'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_MAN,
             'curp' => 'abcd001231hdfxxx01',
             'rfc' => 'abc001231xyz',
             'tipo_usuario' => 'aspirante_no_docente',
@@ -127,6 +134,7 @@ class AuthenticationAndRolesTest extends TestCase
 
         $this->assertSame('aspirante_no_docente', $user->tipo_usuario);
         $this->assertNull($user->plaza_jornada);
+        $this->assertSame(User::SEX_MAN, $user->sexo);
     }
 
     public function test_registration_rejects_duplicate_identity_and_invalid_applicant_type(): void
@@ -140,6 +148,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
             'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_WOMAN,
             'curp' => 'abcd001231hdfxxx01',
             'rfc' => 'abc001231xyz',
             'tipo_usuario' => 'admin',
@@ -153,6 +162,33 @@ class AuthenticationAndRolesTest extends TestCase
         ]);
 
         $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_registration_requires_a_valid_sex_for_every_role(): void
+    {
+        $attributes = [
+            'nombre' => 'Ana',
+            'apellido_paterno' => 'López',
+            'apellido_materno' => 'Ruiz',
+            'curp' => 'ABCD001231HDFXXX01',
+            'rfc' => 'ABCD001231XYZ',
+            'tipo_usuario' => 'aspirante_no_docente',
+            'email' => 'ana@example.com',
+            'password' => 'password-seguro',
+            'password_confirmation' => 'password-seguro',
+        ];
+
+        $this->from('/registro')->post('/registro', $attributes)
+            ->assertRedirect('/registro')
+            ->assertSessionHasErrors('sexo');
+
+        $attributes['sexo'] = 'otro';
+
+        $this->from('/registro')->post('/registro', $attributes)
+            ->assertRedirect('/registro')
+            ->assertSessionHasErrors('sexo');
+
+        $this->assertDatabaseCount('users', 0);
     }
 
     public function test_successful_login_writes_a_timestamped_audit_entry(): void
@@ -206,6 +242,48 @@ class AuthenticationAndRolesTest extends TestCase
 
         $this->get(route('admin.users.index'))->assertOk();
         $this->get(route('admin.audit-logs.index'))->assertOk();
+
+        $humanResources = User::factory()->create(['role' => User::ROLE_HR]);
+        $this->actingAs($humanResources);
+
+        $this->get(route('admin.users.index'))->assertOk();
+        $this->get(route('admin.audit-logs.index'))->assertOk();
+    }
+
+    public function test_human_resources_can_use_admin_tools_but_cannot_manage_user_accounts(): void
+    {
+        $humanResources = User::factory()->create(['role' => User::ROLE_HR]);
+        $account = User::factory()->create(['role' => User::ROLE_USER]);
+        $this->actingAs($humanResources);
+
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Panel de Recursos Humanos')
+            ->assertSee(route('admin.reports.annual'), false)
+            ->assertSee(route('admin.reports.semester'), false);
+
+        $this->get(route('admin.convocatorias.index'))->assertOk();
+        $this->get(route('admin.postulaciones.index'))->assertOk();
+        $this->get(route('admin.inconformidades.index'))->assertOk();
+        $this->get(route('admin.audit-logs.index'))->assertOk();
+        $this->get(route('calendario.institucional'))->assertOk()->assertSee('Agregar evento');
+
+        $this->get(route('admin.users.index'))
+            ->assertOk()
+            ->assertDontSee(route('admin.users.create'), false)
+            ->assertDontSee(route('admin.users.edit', $account), false)
+            ->assertDontSee(route('admin.users.destroy', $account), false)
+            ->assertDontSee('Crear cuenta')
+            ->assertDontSee('Editar')
+            ->assertDontSee('Eliminar');
+
+        $this->get(route('admin.users.create'))->assertForbidden();
+        $this->get(route('admin.users.edit', $account))->assertForbidden();
+        $this->post(route('admin.users.store'), [])->assertForbidden();
+        $this->put(route('admin.users.update', $account), [])->assertForbidden();
+        $this->delete(route('admin.users.destroy', $account))->assertForbidden();
+
+        $this->assertModelExists($account);
     }
 
     public function test_admin_can_create_update_and_delete_accounts_with_audit_history(): void
@@ -217,6 +295,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Carlos',
             'apellido_paterno' => 'García',
             'apellido_materno' => 'Pérez',
+            'sexo' => User::SEX_MAN,
             'curp' => 'ABCD001231HDFXXX01',
             'rfc' => 'ABCD001231XYZ',
             'tipo_usuario' => 'aspirante_docente',
@@ -237,6 +316,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Carlos',
             'apellido_paterno' => 'Pérez',
             'apellido_materno' => 'García',
+            'sexo' => User::SEX_WOMAN,
             'curp' => 'CARL850101HDFXXX01',
             'rfc' => 'CARL850101XYZ',
             'email' => 'carlos.perez@example.com',
@@ -249,6 +329,7 @@ class AuthenticationAndRolesTest extends TestCase
 
         $account->refresh();
         $this->assertSame('Carlos Pérez García', $account->name);
+        $this->assertSame(User::SEX_WOMAN, $account->sexo);
         $this->assertSame(User::ROLE_USER, $account->role);
         $this->assertSame('CARL850101HDFXXX01', $account->curp);
         $this->assertSame('CARL850101XYZ', $account->rfc);
@@ -283,12 +364,54 @@ class AuthenticationAndRolesTest extends TestCase
             ->assertSee('Nombre(s)')
             ->assertSee('Apellido Paterno')
             ->assertSee('Apellido Materno')
+            ->assertSee('Sexo')
+            ->assertSee('Hombre')
+            ->assertSee('Mujer')
+            ->assertSee('Recursos Humanos')
             ->assertSee('CURP')
             ->assertSee('RFC')
             ->assertSee('Tipo de Perfil')
             ->assertSee('Plaza de Jornada')
             ->assertSee('Selecciona una plaza docente')
             ->assertDontSee('Nombre completo');
+    }
+
+    public function test_admin_requires_a_valid_sex_for_non_applicant_accounts(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $accountData = [
+            'nombre' => 'Luis',
+            'apellido_paterno' => 'García',
+            'apellido_materno' => 'Pérez',
+            'email' => 'luis@example.com',
+            'role' => User::ROLE_HR,
+            'password' => 'password-seguro',
+            'password_confirmation' => 'password-seguro',
+        ];
+
+        $this->actingAs($admin)
+            ->from(route('admin.users.create'))
+            ->post(route('admin.users.store'), $accountData)
+            ->assertRedirect(route('admin.users.create'))
+            ->assertSessionHasErrors('sexo');
+
+        $accountData['sexo'] = 'otro';
+
+        $this->from(route('admin.users.create'))
+            ->post(route('admin.users.store'), $accountData)
+            ->assertRedirect(route('admin.users.create'))
+            ->assertSessionHasErrors('sexo');
+
+        $accountData['sexo'] = User::SEX_MAN;
+
+        $this->post(route('admin.users.store'), $accountData)
+            ->assertRedirect(route('admin.users.index'));
+
+        $this->assertDatabaseHas('users', [
+            'email' => 'luis@example.com',
+            'role' => User::ROLE_HR,
+            'sexo' => User::SEX_MAN,
+        ]);
     }
 
     public function test_admin_requires_and_updates_the_teaching_jornada_for_applicant_accounts(): void
@@ -298,6 +421,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
             'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_WOMAN,
             'curp' => 'ABCD001231HDFXXX01',
             'rfc' => 'ABCD001231XYZ',
             'tipo_usuario' => 'aspirante_docente',
@@ -386,8 +510,9 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Luis Alberto',
             'apellido_paterno' => 'García',
             'apellido_materno' => 'Pérez',
+            'sexo' => User::SEX_MAN,
             'email' => 'luis@example.com',
-            'role' => User::ROLE_REVIEWER,
+            'role' => User::ROLE_HR,
             'password' => 'password-seguro',
             'password_confirmation' => 'password-seguro',
         ]);
@@ -397,6 +522,8 @@ class AuthenticationAndRolesTest extends TestCase
             'email' => 'luis@example.com',
             'name' => 'Luis Alberto García Pérez',
             'nombre' => 'Luis Alberto',
+            'role' => User::ROLE_HR,
+            'sexo' => User::SEX_MAN,
         ]);
     }
 
@@ -414,6 +541,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => $admin->nombre,
             'apellido_paterno' => $admin->apellido_paterno,
             'apellido_materno' => $admin->apellido_materno,
+            'sexo' => $admin->sexo,
             'curp' => 'ABCD001231HDFXXX01',
             'rfc' => 'ABCD001231XYZ',
             'email' => $admin->email,

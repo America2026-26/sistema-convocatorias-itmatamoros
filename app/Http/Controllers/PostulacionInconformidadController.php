@@ -80,7 +80,7 @@ class PostulacionInconformidadController extends Controller
                 ]);
 
                 $administrators = User::query()
-                    ->where('role', User::ROLE_ADMIN)
+                    ->whereIn('role', User::ADMINISTRATIVE_ROLES)
                     ->get();
 
                 if ($administrators->isEmpty()) {

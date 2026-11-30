@@ -35,6 +35,17 @@
     </div>
 
     <div>
+        <label for="sexo" class="mb-1 block text-xs font-semibold uppercase text-gray-700">Sexo</label>
+        <select id="sexo" name="sexo" required
+            class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
+            <option value="">Selecciona una opción</option>
+            @foreach (\App\Models\User::SEX_LABELS as $sex => $label)
+                <option value="{{ $sex }}" @selected(old('sexo', $user->sexo ?? '') === $sex)>{{ $label }}</option>
+            @endforeach
+        </select>
+    </div>
+
+    <div>
         <label for="email" class="mb-1 block text-xs font-semibold uppercase text-gray-700">Correo Electrónico</label>
         <input id="email" type="email" name="email" value="{{ old('email', $user->email ?? '') }}" maxlength="255" required autocomplete="email" placeholder="correo@ejemplo.com"
             class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
@@ -46,7 +57,7 @@
             class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
             @foreach ($roles as $role)
                 <option value="{{ $role }}" @selected(old('role', $user->role ?? 'usuario') === $role)>
-                    {{ ucfirst($role) }}
+                    {{ \App\Models\User::ROLE_LABELS[$role] ?? ucfirst($role) }}
                 </option>
             @endforeach
         </select>

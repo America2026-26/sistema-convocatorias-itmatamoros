@@ -32,6 +32,7 @@ class CreateAdminUser extends Command
             return self::FAILURE;
         }
 
+        $sex = $this->choice('Administrator sex', User::SEXES);
         $password = (string) $this->secret('Administrator password (minimum 12 characters)');
         $confirmation = (string) $this->secret('Confirm password');
 
@@ -41,12 +42,13 @@ class CreateAdminUser extends Command
             return self::FAILURE;
         }
 
-        DB::transaction(function () use ($name, $email, $password): void {
+        DB::transaction(function () use ($name, $email, $password, $sex): void {
             $user = User::create([
                 'name' => $name,
                 'email' => $email,
                 'password' => Hash::make($password),
                 'role' => User::ROLE_ADMIN,
+                'sexo' => $sex,
             ]);
 
             AuditLog::record('user.created', null, $user, ['source' => 'console']);

@@ -11,9 +11,11 @@ use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use RuntimeException;
 
 class ConvocatoriaController extends Controller
 {
@@ -166,6 +168,14 @@ class ConvocatoriaController extends Controller
                             );
                         }
                     }
+                }
+            }
+
+            $localDisk = Storage::disk('local');
+            foreach ($convocatoria->excelFiles as $excelFile) {
+                if ($localDisk->exists($excelFile->ruta_archivo)
+                    && ! $documentStorage->delete('local', $excelFile->ruta_archivo)) {
+                    throw new RuntimeException('No fue posible eliminar un archivo Excel de la convocatoria.');
                 }
             }
 

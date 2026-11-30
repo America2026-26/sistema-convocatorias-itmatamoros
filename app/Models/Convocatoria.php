@@ -96,6 +96,11 @@ class Convocatoria extends Model
         return $this->hasMany(Postulacion::class);
     }
 
+    public function excelFiles(): HasMany
+    {
+        return $this->hasMany(ConvocatoriaExcel::class);
+    }
+
     public function availablePositionsCount(): int
     {
         $configuredCount = filter_var(

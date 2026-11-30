@@ -87,7 +87,7 @@ class PostulacionController extends Controller
 
             $postulacion->load(['user', 'convocatoria']);
             User::query()
-                ->where('role', User::ROLE_ADMIN)
+                ->whereIn('role', User::ADMINISTRATIVE_ROLES)
                 ->get()
                 ->each(fn (User $admin) => $admin->notify(new SolicitudDevolucionPostulacion($postulacion)));
         });

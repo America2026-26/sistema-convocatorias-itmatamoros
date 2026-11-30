@@ -7,7 +7,7 @@
         <nav aria-label="Enlaces del sitio" class="flex flex-wrap justify-center gap-x-5 gap-y-2 text-xs">
             <a href="{{ url('/') }}" class="transition hover:text-white">Inicio</a>
             @auth
-                @if (auth()->user()->isAdmin())
+                @if (auth()->user()->hasAdministrativeAccess())
                     <a href="{{ route('admin.users.index') }}" class="transition hover:text-white">Cuentas</a>
                     <a href="{{ route('admin.audit-logs.index') }}" class="transition hover:text-white">Historial</a>
                 @endif
