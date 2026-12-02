@@ -4,8 +4,9 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
-use App\Models\Convocatoria;
+use App\Models\CatalogoPlaza;
 use App\Models\User;
+use App\Services\TeachingPlazaAvailability;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -16,22 +17,29 @@ use Illuminate\View\View;
 
 class RegisteredUserController extends Controller
 {
-    public function create(): RedirectResponse|View
+    public function create(TeachingPlazaAvailability $plazaAvailability): RedirectResponse|View
     {
         if (Auth::check()) {
             return redirect()->route('dashboard');
         }
 
-        return view('auth.register');
+        return view('auth.register', [
+            'teachingPositionOptions' => $plazaAvailability->teachingPositionOptions(),
+        ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, TeachingPlazaAvailability $plazaAvailability): RedirectResponse
     {
         $request->merge([
             'email' => Str::lower((string) $request->input('email')),
             'curp' => Str::upper((string) $request->input('curp')),
             'rfc' => Str::upper((string) $request->input('rfc')),
+            'clave_presupuestal' => Str::upper((string) $request->input('clave_presupuestal')),
         ]);
+        $nonTeachingBudgetKeys = CatalogoPlaza::query()
+            ->where('tipo_personal', CatalogoPlaza::PERSONNEL_NON_TEACHING)
+            ->pluck('clave_presupuestal')
+            ->all();
 
         $data = $request->validate([
             'nombre' => ['required', 'string', 'max:100'],
@@ -45,7 +53,14 @@ class RegisteredUserController extends Controller
                 'exclude_unless:tipo_usuario,aspirante_docente',
                 'required',
                 'string',
-                Rule::in(array_keys(Convocatoria::TEACHING_POSITIONS)),
+                Rule::in(array_keys($plazaAvailability->teachingPositionOptions())),
+            ],
+            'clave_presupuestal' => [
+                'exclude_unless:tipo_usuario,aspirante_no_docente',
+                'required',
+                'string',
+                'max:100',
+                Rule::in($nonTeachingBudgetKeys),
             ],
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
@@ -68,6 +83,7 @@ class RegisteredUserController extends Controller
                     'rfc',
                     'tipo_usuario',
                     'plaza_jornada',
+                    'clave_presupuestal',
                 ]),
             ]);
 

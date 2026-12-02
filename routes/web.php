@@ -2,8 +2,8 @@
 
 use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\CatalogoExcelController;
 use App\Http\Controllers\Admin\ConvocatoriaController as AdminConvocatoriaController;
-use App\Http\Controllers\Admin\ConvocatoriaExcelController;
 use App\Http\Controllers\Admin\ConvocatoriaPlantillaController;
 use App\Http\Controllers\Admin\InconformidadController as AdminInconformidadController;
 use App\Http\Controllers\Admin\PostulacionController as AdminPostulacionController;
@@ -115,6 +115,8 @@ Route::get('/convocatorias', function (Request $request) {
 })->name('home');
 Route::get('/convocatorias/{convocatoria}', [ConvocatoriaPublicController::class, 'show'])
     ->name('convocatorias.show');
+Route::get('/convocatorias/{convocatoria}/pdf/vista-previa', [ConvocatoriaPublicController::class, 'previewPdf'])
+    ->name('convocatorias.pdf.preview');
 Route::get('/convocatorias/{convocatoria}/pdf', [ConvocatoriaPublicController::class, 'downloadPdf'])
     ->name('convocatorias.pdf');
 
@@ -187,16 +189,32 @@ Route::middleware('auth')->group(function () {
             ->name('convocatoria-plantillas.index');
         Route::post('/plantillas-convocatoria', [ConvocatoriaPlantillaController::class, 'store'])
             ->name('convocatoria-plantillas.store');
+        Route::delete('/plantillas-convocatoria/{plantilla}', [ConvocatoriaPlantillaController::class, 'destroy'])
+            ->name('convocatoria-plantillas.destroy');
+        Route::get('/plantillas-convocatoria/guia.pdf', [ConvocatoriaPlantillaController::class, 'downloadGuide'])
+            ->name('convocatoria-plantillas.guide');
         Route::get('/plantillas-convocatoria/{plantilla}/docx', [ConvocatoriaPlantillaController::class, 'downloadDocx'])
             ->name('convocatoria-plantillas.docx');
         Route::get('/plantillas-convocatoria/{plantilla}/pdf', [ConvocatoriaPlantillaController::class, 'downloadPdf'])
             ->name('convocatoria-plantillas.pdf');
-        Route::get('/convocatorias/{convocatoria}/archivos-excel', [ConvocatoriaExcelController::class, 'index'])
-            ->name('convocatorias.excels.index');
-        Route::post('/convocatorias/{convocatoria}/archivos-excel', [ConvocatoriaExcelController::class, 'store'])
-            ->name('convocatorias.excels.store');
-        Route::get('/convocatorias/{convocatoria}/archivos-excel/{archivo}/descargar', [ConvocatoriaExcelController::class, 'download'])
-            ->name('convocatorias.excels.download');
+        Route::get('/informacion-complementaria', [CatalogoExcelController::class, 'index'])
+            ->name('catalogos-excel.index');
+        Route::post('/informacion-complementaria', [CatalogoExcelController::class, 'store'])
+            ->name('catalogos-excel.store');
+        Route::delete('/informacion-complementaria/{archivo}', [CatalogoExcelController::class, 'destroy'])
+            ->name('catalogos-excel.destroy');
+        Route::get('/informacion-complementaria/guia.pdf', [CatalogoExcelController::class, 'downloadGuide'])
+            ->name('catalogos-excel.guide');
+        Route::get('/informacion-complementaria/plazas/sugerencias', [CatalogoExcelController::class, 'suggestions'])
+            ->name('catalogos-excel.plazas.suggestions');
+        Route::get('/informacion-complementaria/plazas/{clave}', [CatalogoExcelController::class, 'lookup'])
+            ->name('catalogos-excel.plazas.lookup');
+        Route::get('/informacion-complementaria/{archivo}/xlsx', [CatalogoExcelController::class, 'downloadXlsx'])
+            ->name('catalogos-excel.xlsx');
+        Route::get('/informacion-complementaria/{archivo}/pdf', [CatalogoExcelController::class, 'downloadPdf'])
+            ->name('catalogos-excel.pdf');
+        Route::get('/informacion-complementaria/{archivo}/descargar', [CatalogoExcelController::class, 'download'])
+            ->name('catalogos-excel.download');
         Route::resource('convocatorias', AdminConvocatoriaController::class)
             ->except('show');
         Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');

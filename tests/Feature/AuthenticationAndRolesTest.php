@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AuditLog;
+use App\Models\CatalogoPlaza;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -14,6 +15,8 @@ class AuthenticationAndRolesTest extends TestCase
 
     public function test_registration_form_includes_the_teaching_jornada_selector(): void
     {
+        $this->createCatalogPlaza('PLAZA-E3817-001');
+
         $this->get('/registro')
             ->assertOk()
             ->assertSee('Plaza de Jornada')
@@ -53,6 +56,8 @@ class AuthenticationAndRolesTest extends TestCase
 
     public function test_registration_persists_profile_and_assigns_only_the_user_role(): void
     {
+        $this->createCatalogPlaza('PLAZA-E3817-001');
+
         $response = $this->post('/registro', [
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
@@ -88,6 +93,8 @@ class AuthenticationAndRolesTest extends TestCase
 
     public function test_registration_requires_a_valid_jornada_for_teaching_applicants(): void
     {
+        $this->createCatalogPlaza('PLAZA-E3817-001');
+
         $attributes = [
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
@@ -114,8 +121,15 @@ class AuthenticationAndRolesTest extends TestCase
         $this->assertDatabaseCount('users', 0);
     }
 
-    public function test_non_teaching_registration_ignores_a_submitted_jornada(): void
+    public function test_non_teaching_registration_stores_its_key_without_a_plaza_selector(): void
     {
+        $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
+
+        $this->get('/registro')
+            ->assertOk()
+            ->assertSee('No se mostrarán claves no docentes como opciones durante el registro.')
+            ->assertDontSee('<select id="clave_presupuestal"', false);
+
         $this->post('/registro', [
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
@@ -125,6 +139,7 @@ class AuthenticationAndRolesTest extends TestCase
             'rfc' => 'abc001231xyz',
             'tipo_usuario' => 'aspirante_no_docente',
             'plaza_jornada' => 'E3817',
+            'clave_presupuestal' => 'nd-001',
             'email' => 'ana@example.com',
             'password' => 'password-seguro',
             'password_confirmation' => 'password-seguro',
@@ -134,7 +149,31 @@ class AuthenticationAndRolesTest extends TestCase
 
         $this->assertSame('aspirante_no_docente', $user->tipo_usuario);
         $this->assertNull($user->plaza_jornada);
+        $this->assertSame('ND-001', $user->clave_presupuestal);
         $this->assertSame(User::SEX_MAN, $user->sexo);
+    }
+
+    public function test_non_teaching_registration_rejects_a_key_outside_the_non_teaching_catalog(): void
+    {
+        $this->createCatalogPlaza('PLAZA-E3817-001');
+        $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
+
+        $this->from('/registro')->post('/registro', [
+            'nombre' => 'Ana',
+            'apellido_paterno' => 'López',
+            'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_MAN,
+            'curp' => 'abcd001231hdfxxx01',
+            'rfc' => 'abc001231xyz',
+            'tipo_usuario' => 'aspirante_no_docente',
+            'clave_presupuestal' => 'PLAZA-E3817-001',
+            'email' => 'ana@example.com',
+            'password' => 'password-seguro',
+            'password_confirmation' => 'password-seguro',
+        ])->assertRedirect('/registro')
+            ->assertSessionHasErrors('clave_presupuestal');
+
+        $this->assertDatabaseCount('users', 0);
     }
 
     public function test_registration_rejects_duplicate_identity_and_invalid_applicant_type(): void
@@ -288,6 +327,9 @@ class AuthenticationAndRolesTest extends TestCase
 
     public function test_admin_can_create_update_and_delete_accounts_with_audit_history(): void
     {
+        $this->createCatalogPlaza('PLAZA-E3817-001');
+        $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
+
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $this->actingAs($admin);
 
@@ -372,6 +414,7 @@ class AuthenticationAndRolesTest extends TestCase
             ->assertSee('RFC')
             ->assertSee('Tipo de Perfil')
             ->assertSee('Plaza de Jornada')
+            ->assertSee('Clave presupuestal no docente')
             ->assertSee('Selecciona una plaza docente')
             ->assertDontSee('Nombre completo');
     }
@@ -416,6 +459,10 @@ class AuthenticationAndRolesTest extends TestCase
 
     public function test_admin_requires_and_updates_the_teaching_jornada_for_applicant_accounts(): void
     {
+        $this->createCatalogPlaza('PLAZA-E3817-001');
+        $this->createCatalogPlaza('PLAZA-E3815-001');
+        $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
+
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $applicantData = [
             'nombre' => 'Ana',
@@ -472,6 +519,7 @@ class AuthenticationAndRolesTest extends TestCase
             ...$applicantData,
             'tipo_usuario' => 'aspirante_no_docente',
             'plaza_jornada' => 'E3817',
+            'clave_presupuestal' => 'ND-001',
             'password' => '',
             'password_confirmation' => '',
         ])->assertRedirect(route('admin.users.index'));
@@ -479,6 +527,7 @@ class AuthenticationAndRolesTest extends TestCase
         $applicant->refresh();
         $this->assertSame('aspirante_no_docente', $applicant->tipo_usuario);
         $this->assertNull($applicant->plaza_jornada);
+        $this->assertSame('ND-001', $applicant->clave_presupuestal);
 
         $teachingApplicantData = [
             ...$applicantData,
@@ -500,6 +549,7 @@ class AuthenticationAndRolesTest extends TestCase
 
         $this->assertSame('aspirante_docente', $applicant->refresh()->tipo_usuario);
         $this->assertSame('E3815', $applicant->plaza_jornada);
+        $this->assertNull($applicant->clave_presupuestal);
     }
 
     public function test_admin_creates_account_name_from_given_and_surnames(): void
@@ -529,6 +579,8 @@ class AuthenticationAndRolesTest extends TestCase
 
     public function test_admin_cannot_remove_or_demote_the_last_admin(): void
     {
+        $this->createCatalogPlaza('PLAZA-E3817-001');
+
         $admin = User::factory()->create([
             'role' => User::ROLE_ADMIN,
             'nombre' => 'Ana',
@@ -555,5 +607,16 @@ class AuthenticationAndRolesTest extends TestCase
         $this->delete(route('admin.users.destroy', $admin))->assertNotFound();
 
         $this->assertDatabaseHas('users', ['id' => $admin->id, 'role' => User::ROLE_ADMIN]);
+    }
+
+    private function createCatalogPlaza(
+        string $budgetKey,
+        string $personnelType = CatalogoPlaza::PERSONNEL_TEACHING,
+    ): CatalogoPlaza {
+        return CatalogoPlaza::query()->create([
+            'tipo_personal' => $personnelType,
+            'clave_presupuestal' => $budgetKey,
+            'descripcion_plaza' => 'Plaza de prueba '.$budgetKey,
+        ]);
     }
 }

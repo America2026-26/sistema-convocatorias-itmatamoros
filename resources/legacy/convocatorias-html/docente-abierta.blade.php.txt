@@ -1,11 +1,16 @@
+<!-- Archived legacy Blade template; retained for reference only and not executed. -->
 @php
     $isTeaching = $convocatoria->tipo_personal === 'Docente';
     $selectedPositions = (array) ($details['plazas_seleccionadas'] ?? []);
     $documents = $convocatoria->applicantDocumentRequirements();
     $publicationDate = isset($details['fecha_emision'])
         ? \Carbon\Carbon::parse($details['fecha_emision'])
-        : $convocatoria->fecha_inicio;
+        : ($convocatoria->fecha_publicacion?->copy() ?? $convocatoria->fecha_inicio);
     $publicationDeadline = $publicationDate->copy()->addDays(60);
+    $receptionStart = \Carbon\Carbon::parse($details['fecha_recepcion_inicio'] ?? $convocatoria->fecha_inicio);
+    $receptionEnd = \Carbon\Carbon::parse($details['fecha_recepcion_fin'] ?? $convocatoria->fecha_fin);
+    $receptionPlace = $details['lugar_recepcion'] ?? $details['lugar_emision'] ?? 'Lugar por definir';
+    $receptionHours = $details['horario_recepcion'] ?? 'Por definir';
     $knowledgeAreas = \App\Models\Convocatoria::KNOWLEDGE_AREAS;
     $annexTwoActivities = [
         ['Asesoría en concursos de creatividad o innovación tecnológica y/o ciencias básicas (regional y nacional)', '3 meses en regional; 6 meses en nacional', 'Constancia y memoria técnica (creatividad o innovación tecnológica); constancia y diploma (ciencias básicas)'],
@@ -186,7 +191,7 @@
                                 </tr>
                                 <tr>
                                     <th class="border border-slate-500 bg-slate-100 px-3 py-2 text-left">Periodo de contratación</th>
-                                    <td class="border border-slate-500 px-3 py-2">6 meses, sujeto al cumplimiento satisfactorio de sus obligaciones docentes con fines de permanencia.</td>
+                                    <td class="border border-slate-500 px-3 py-2">{{ $details['periodo_contratacion'] ?? $details['requisitos_ingreso'] ?? 'Por definir' }}</td>
                                 </tr>
                                 <tr>
                                     <th class="border border-slate-500 bg-slate-100 px-3 py-2 text-left">Adscripción</th>
@@ -322,32 +327,35 @@
                             <tr>
                                 <th class="w-1/2 border border-slate-500 bg-slate-100 px-3 py-2 text-left">Periodo de vigencia de la convocatoria</th>
                                 <td class="border border-slate-500 px-3 py-2">
-                                    {{ $publicationDate->format('d/m/Y') }} al {{ $publicationDeadline->format('d/m/Y') }}
-                                    (60 días naturales a partir de la publicación).
+                                    {{ $details['periodo_vigencia'] ?? ($publicationDate->format('d/m/Y').' al '.$publicationDeadline->format('d/m/Y')) }}
+                                    @if (isset($details['periodo_vigencia']))
+                                        (10 días hábiles para recepción).
+                                    @else
+                                        (60 días naturales a partir de la publicación).
+                                    @endif
                                 </td>
                             </tr>
                             <tr>
                                 <th class="border border-slate-500 bg-slate-100 px-3 py-2 text-left">Publicación y recepción de la documentación requerida</th>
                                 <td class="border border-slate-500 px-3 py-2">
-                                    {{ $convocatoria->fecha_inicio->format('d/m/Y') }} al {{ $convocatoria->fecha_fin->format('d/m/Y') }} (10 días hábiles).
+                                    @if (isset($details['lugar_recepcion']) || isset($details['horario_recepcion']))
+                                        {{ $receptionPlace }}, del {{ $receptionStart->format('d/m/Y') }} al {{ $receptionEnd->format('d/m/Y') }} (10 días hábiles); horario: {{ $receptionHours }}.
+                                    @else
+                                        Del {{ $convocatoria->fecha_inicio->format('d/m/Y') }} al {{ $convocatoria->fecha_fin->format('d/m/Y') }} (10 días hábiles).
+                                    @endif
                                 </td>
                             </tr>
                             <tr>
                                 <th class="border border-slate-500 bg-slate-100 px-3 py-2 text-left">{{ $isTeaching ? 'Lugar, fecha y hora de presentación de las pruebas (Artículo 129 del RITPDIT)' : 'Fechas y medios de evaluación' }}</th>
                                 <td class="border border-slate-500 px-3 py-2">
                                     @if ($isTeaching)
-                                        {{ isset($details['fecha_evaluacion']) ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y') : 'Fecha por definir' }},
-                                        {{ $details['hora_evaluacion'] ?? 'hora por definir' }},
-                                        {{ $details['lugar_evaluacion'] ?? 'lugar por definir' }}.
-                                        Se notificará por el medio de comunicación oficial.
-                                        @if (filled($details['pruebas_evaluacion'] ?? null))
-                                            <p class="mt-2 font-semibold">Pruebas indicadas para esta convocatoria:</p>
-                                            <ul class="list-disc pl-5">
-                                                @foreach ((array) $details['pruebas_evaluacion'] as $test)
-                                                    <li>{{ $test }}</li>
-                                                @endforeach
-                                            </ul>
-                                        @endif
+                                    Las fechas, horas y lugares de las pruebas serán comunicados por el medio oficial.
+                                    <p class="mt-2 font-semibold">Pruebas de evaluación:</p>
+                                    <ul class="list-disc pl-5">
+                                        @foreach (\App\Models\Convocatoria::EVALUATION_TESTS as $test)
+                                            <li>{{ $test }}</li>
+                                        @endforeach
+                                    </ul>
                                     @else
                                         Las fechas, etapas y medios de evaluación aplicables se comunicarán por los medios oficiales a las personas participantes.
                                     @endif

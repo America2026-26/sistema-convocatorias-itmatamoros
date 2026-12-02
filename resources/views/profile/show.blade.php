@@ -89,6 +89,12 @@
                             <dd class="mt-2 break-words text-base font-medium text-slate-900">{{ $user->plaza_jornada ?: 'No registrada' }}</dd>
                         </div>
                     @endif
+                    @if ($user->role === \App\Models\User::ROLE_USER && $user->tipo_usuario === 'aspirante_no_docente')
+                        <div class="rounded-xl border border-slate-100 bg-slate-50/80 p-4">
+                            <dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Clave presupuestal</dt>
+                            <dd class="mt-2 break-words text-base font-medium text-slate-900">{{ $user->clave_presupuestal ?: 'No registrada' }}</dd>
+                        </div>
+                    @endif
                     <div class="rounded-xl border border-slate-100 bg-slate-50/80 p-4">
                         <dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">CURP</dt>
                         <dd class="mt-2 break-words text-base font-medium text-slate-900">{{ $user->curp ?: 'No registrado' }}</dd>

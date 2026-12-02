@@ -38,7 +38,6 @@
                             <p class="mt-1 text-xs text-gray-500">{{ $convocatoria->postulaciones_count }} postulaciones · {{ $convocatoria->pendientes_count }} pendientes</p>
                         </div>
                         <div class="flex flex-wrap gap-3">
-                            <a href="{{ route('admin.convocatorias.excels.index', $convocatoria) }}" class="rounded-lg border border-emerald-200 px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">Archivos Excel</a>
                             @if ($convocatoria->estatus !== 'Borrador')
                                 <a href="{{ route('convocatorias.show', $convocatoria) }}" class="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-900 hover:bg-rose-50">Ver convocatoria</a>
                             @endif

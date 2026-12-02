@@ -1,23 +1,366 @@
 import './calendario.js';
 
-const templateDialog = document.querySelector('[data-template-dialog]');
+document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
+    const lookupTemplate = form.dataset.plazaLookupUrl;
+    const suggestionsUrl = form.dataset.plazaSuggestionsUrl;
 
-if (templateDialog instanceof HTMLDialogElement) {
-    const openButton = document.querySelector('[data-template-dialog-open]');
-    const closeButton = templateDialog.querySelector('[data-template-dialog-close]');
-
-    openButton?.addEventListener('click', () => {
-        templateDialog.showModal();
-    });
-
-    closeButton?.addEventListener('click', () => {
-        templateDialog.close();
-    });
-
-    if (templateDialog.hasAttribute('data-template-dialog-open-on-load')) {
-        templateDialog.showModal();
+    if (!lookupTemplate) {
+        return;
     }
-}
+
+    const message = form.querySelector('[data-plaza-lookup-message]');
+    const showLookupMessage = (text, isError = false) => {
+        if (!message) {
+            return;
+        }
+
+        message.textContent = text;
+        message.hidden = false;
+        message.classList.toggle('text-red-700', isError);
+        message.classList.toggle('text-emerald-700', !isError);
+    };
+    const copyCatalogData = (fieldset, data) => {
+        const categoryField = fieldset.dataset.tipoPersonal === 'Docente' && fieldset.dataset.tipoConcurso === 'Cerrada'
+            ? 'categoria_aspirada'
+            : fieldset.dataset.tipoPersonal === 'No docente' && fieldset.dataset.tipoConcurso === 'Cerrada'
+                ? 'categoria_vacante'
+                : 'categoria_nivel';
+        const fieldNames = {
+            categoria: categoryField,
+            clave_presupuestal: 'clave_presupuestal',
+            descripcion_plaza: 'descripcion_plaza',
+            horas: 'horas',
+            jornada_dias: 'jornada_dias',
+            horario_laboral: 'horario_laboral',
+            jornada_horario: 'jornada_horario',
+            area_conocimiento: 'area_conocimiento',
+            area_materia: 'area_materia',
+            grupo_puesto: 'grupo_puesto',
+            adscripcion: 'adscripcion',
+            departamento_adscripcion: 'departamento_adscripcion',
+            perfil_academico: 'perfil_academico',
+            requisitos_reglamentarios: 'requisitos_reglamentarios',
+            periodo_contratacion: 'periodo_contratacion',
+            escolaridad_minima: 'escolaridad_minima',
+            competencias: 'competencias',
+            requisitos_ingreso: 'requisitos_ingreso',
+            salario: 'salario',
+        };
+
+        Object.entries(fieldNames).forEach(([catalogField, detailField]) => {
+            const value = catalogField === 'jornada_horario'
+                ? [data.horas && `${data.horas} horas`, data.jornada_dias, data.horario_laboral].filter(Boolean).join(' · ')
+                : data[catalogField];
+            const target = fieldset.querySelector(`[name="detalles[${detailField}]"]`);
+
+            if (target && value !== undefined) {
+                target.value = value ?? '';
+            }
+        });
+
+        const assignments = fieldset.querySelectorAll('[name="detalles[asignaturas][]"]');
+        assignments.forEach((assignment) => {
+            assignment.value = '';
+        });
+        (Array.isArray(data.asignaturas) ? data.asignaturas : []).forEach((assignment, index) => {
+            if (assignments[index] && assignment) {
+                assignments[index].value = assignment;
+            }
+        });
+
+        const previewFields = {
+            categoria: data.categoria,
+            descripcion_plaza: data.descripcion_plaza,
+            horas: data.horas,
+            area_conocimiento: data.area_conocimiento,
+            area_materia: data.area_materia,
+            asignaturas: Array.isArray(data.asignaturas) ? data.asignaturas.join(', ') : null,
+            jornada_dias: data.jornada_dias,
+            horario_laboral: data.horario_laboral,
+            periodo_contratacion: data.periodo_contratacion,
+            adscripcion: data.adscripcion,
+            departamento_adscripcion: data.departamento_adscripcion,
+            perfil_academico: data.perfil_academico,
+            requisitos_reglamentarios: data.requisitos_reglamentarios,
+        };
+
+        Object.entries(previewFields).forEach(([field, value]) => {
+            const preview = fieldset.querySelector(`[data-catalog-preview="${field}"]`);
+
+            if (preview instanceof HTMLInputElement || preview instanceof HTMLTextAreaElement) {
+                preview.value = value || 'Por definir';
+            } else if (preview) {
+                preview.textContent = value || 'Por definir';
+            }
+        });
+    };
+
+    const catalogLookupKeys = new WeakMap();
+    const loadCatalogValues = async (input) => {
+        const key = input.value.trim();
+        const fieldset = input.closest('fieldset[data-convocatoria-details]');
+
+        if (!key || !fieldset) {
+            return;
+        }
+
+        if (catalogLookupKeys.get(input) === key) {
+            return;
+        }
+        catalogLookupKeys.set(input, key);
+
+        try {
+            const lookupUrl = new URL(
+                lookupTemplate.replace('__clave__', encodeURIComponent(key)),
+                window.location.origin,
+            );
+            lookupUrl.searchParams.set('tipo_personal', fieldset.dataset.tipoPersonal || 'Docente');
+            const response = await fetch(lookupUrl, {
+                headers: { Accept: 'application/json' },
+            });
+            const payload = await response.json();
+
+            if (input.value.trim() !== key) {
+                if (catalogLookupKeys.get(input) === key) {
+                    catalogLookupKeys.delete(input);
+                }
+
+                return;
+            }
+
+            if (!response.ok) {
+                catalogLookupKeys.delete(input);
+                showLookupMessage(payload.message || 'No se encontró la clave en el catálogo vigente.', true);
+
+                return;
+            }
+
+            copyCatalogData(fieldset, payload.data);
+
+            showLookupMessage('Se cargaron los datos de plaza y salario del catálogo vigente.');
+        } catch {
+            if (catalogLookupKeys.get(input) === key) {
+                catalogLookupKeys.delete(input);
+            }
+            showLookupMessage('No se pudo consultar el catálogo. Verifica tu conexión e inténtalo de nuevo.', true);
+        }
+    };
+
+    form.querySelectorAll('[data-plaza-catalog-key]').forEach((input) => {
+        input.addEventListener('change', () => loadCatalogValues(input));
+        if (
+            input.value.trim()
+            && !form.hasAttribute('data-automatic-teaching-creation')
+            && !form.hasAttribute('data-preserve-catalog-values')
+        ) {
+            loadCatalogValues(input);
+        }
+    });
+
+    const assignmentFields = form.querySelectorAll('[data-plaza-assignment]');
+    if (assignmentFields.length > 0) {
+        form.addEventListener('submit', () => {
+            assignmentFields.forEach((field) => {
+                field.disabled = !field.value.trim();
+            });
+        });
+    }
+
+    const suggestionInputs = form.querySelectorAll('[data-plaza-suggestions]');
+
+    if (suggestionsUrl && suggestionInputs.length > 0) {
+        suggestionInputs.forEach((suggestionInput) => {
+            if (!(suggestionInput instanceof HTMLInputElement)) {
+                return;
+            }
+
+            const panelId = suggestionInput.getAttribute('aria-controls');
+            const suggestionPanel = panelId ? form.querySelector(`#${panelId}`) : null;
+
+            if (!(suggestionPanel instanceof HTMLElement)) {
+                return;
+            }
+
+            let suggestionTimeout = null;
+            let activeSuggestionRequest = null;
+            const suggestionButtons = () => Array.from(
+                suggestionPanel.querySelectorAll('button[role="option"]'),
+            );
+            const closeSuggestions = () => {
+                suggestionPanel.hidden = true;
+                suggestionInput.setAttribute('aria-expanded', 'false');
+            };
+            const openSuggestions = () => {
+                suggestionPanel.hidden = false;
+                suggestionInput.setAttribute('aria-expanded', 'true');
+            };
+            const closeSuggestionsWhenFocusLeaves = () => {
+                window.setTimeout(() => {
+                    if (
+                        document.activeElement === suggestionInput
+                        || suggestionPanel.contains(document.activeElement)
+                    ) {
+                        return;
+                    }
+
+                    window.clearTimeout(suggestionTimeout);
+                    activeSuggestionRequest?.abort();
+                    activeSuggestionRequest = null;
+                    closeSuggestions();
+                }, 0);
+            };
+            const selectSuggestion = (plaza) => {
+                suggestionInput.value = plaza.clave_presupuestal;
+                closeSuggestions();
+                suggestionInput.focus();
+                suggestionInput.dispatchEvent(new Event('change', { bubbles: true }));
+            };
+            const showNoSuggestions = () => {
+                const message = document.createElement('div');
+                message.setAttribute('role', 'option');
+                message.setAttribute('aria-disabled', 'true');
+                message.className = 'px-3 py-2 text-sm text-gray-500';
+                message.textContent = 'No se encontraron plazas disponibles.';
+                suggestionPanel.append(message);
+                openSuggestions();
+            };
+            const loadSuggestions = () => {
+                window.clearTimeout(suggestionTimeout);
+                activeSuggestionRequest?.abort();
+                activeSuggestionRequest = null;
+
+                const search = suggestionInput.value.trim();
+                suggestionPanel.replaceChildren();
+
+                const fieldset = suggestionInput.closest('fieldset[data-convocatoria-details]');
+                const personnelType = fieldset?.dataset.tipoPersonal || 'Docente';
+
+                suggestionTimeout = window.setTimeout(async () => {
+                    const request = new AbortController();
+                    activeSuggestionRequest = request;
+
+                    try {
+                        const suggestionUrl = new URL(suggestionsUrl, window.location.origin);
+
+                        if (search.length > 0) {
+                            suggestionUrl.searchParams.set('q', search);
+                        }
+                        suggestionUrl.searchParams.set('tipo_personal', personnelType);
+                        const response = await fetch(suggestionUrl, {
+                            headers: { Accept: 'application/json' },
+                            signal: request.signal,
+                        });
+                        const payload = await response.json();
+
+                        if (activeSuggestionRequest !== request || suggestionInput.value.trim() !== search) {
+                            return;
+                        }
+
+                        if (!response.ok) {
+                            showLookupMessage(payload.message || 'No se pudieron consultar las plazas disponibles.', true);
+                            closeSuggestions();
+
+                            return;
+                        }
+
+                        if (!Array.isArray(payload.data)) {
+                            throw new Error('La respuesta de sugerencias no contiene una lista de plazas.');
+                        }
+
+                        payload.data.forEach((plaza) => {
+                            const button = document.createElement('button');
+                            button.type = 'button';
+                            button.setAttribute('role', 'option');
+                            button.setAttribute('aria-selected', 'false');
+                            button.setAttribute(
+                                'aria-label',
+                                [plaza.clave_presupuestal, plaza.descripcion_plaza, plaza.categoria]
+                                    .filter(Boolean)
+                                    .join(', '),
+                            );
+                            button.className = 'flex w-full flex-col items-start rounded-md px-3 py-2 text-left text-sm hover:bg-rose-50 focus:bg-rose-50 focus:outline-none';
+                            button.addEventListener('mousedown', (event) => event.preventDefault());
+                            button.addEventListener('click', () => selectSuggestion(plaza));
+
+                            const key = document.createElement('span');
+                            key.className = 'font-semibold text-gray-900';
+                            key.textContent = plaza.clave_presupuestal;
+                            button.append(key);
+
+                            const description = [plaza.descripcion_plaza, plaza.categoria]
+                                .filter(Boolean)
+                                .join(' · ');
+
+                            if (description) {
+                                const detail = document.createElement('span');
+                                detail.className = 'text-xs text-gray-600';
+                                detail.textContent = description;
+                                button.append(detail);
+                            }
+
+                            suggestionPanel.append(button);
+                        });
+
+                        if (payload.data.length === 0) {
+                            showNoSuggestions();
+                        } else {
+                            const exactMatch = payload.data.find(
+                                (plaza) => plaza.clave_presupuestal.trim().toUpperCase() === search.toUpperCase(),
+                            );
+
+                            if (exactMatch) {
+                                loadCatalogValues(suggestionInput);
+                            }
+                            openSuggestions();
+                        }
+                    } catch (error) {
+                        if (error.name !== 'AbortError' && activeSuggestionRequest === request) {
+                            showLookupMessage('No se pudieron consultar las plazas disponibles. Verifica tu conexión e inténtalo de nuevo.', true);
+                            closeSuggestions();
+                        }
+                    }
+                }, 200);
+            };
+
+            suggestionInput.addEventListener('input', loadSuggestions);
+            suggestionInput.addEventListener('focus', loadSuggestions);
+            suggestionInput.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    closeSuggestions();
+                } else if (event.key === 'ArrowDown' && !suggestionPanel.hidden) {
+                    const firstButton = suggestionButtons()[0];
+
+                    if (firstButton) {
+                        event.preventDefault();
+                        firstButton.focus();
+                    }
+                }
+            });
+            suggestionInput.addEventListener('blur', closeSuggestionsWhenFocusLeaves);
+            suggestionPanel.addEventListener('focusout', closeSuggestionsWhenFocusLeaves);
+            suggestionPanel.addEventListener('keydown', (event) => {
+                const buttons = suggestionButtons();
+                const activeIndex = buttons.indexOf(document.activeElement);
+
+                if (event.key === 'ArrowDown' && activeIndex < buttons.length - 1) {
+                    event.preventDefault();
+                    buttons[activeIndex + 1].focus();
+                } else if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+
+                    if (activeIndex <= 0) {
+                        suggestionInput.focus();
+                    } else {
+                        buttons[activeIndex - 1].focus();
+                    }
+                } else if (event.key === 'Escape') {
+                    closeSuggestions();
+                    suggestionInput.focus();
+                }
+            });
+        });
+    }
+});
 
 const menuToggle = document.querySelector('[data-navbar-toggle]');
 const mobileMenu = document.querySelector('[data-navbar-menu]');
@@ -204,16 +547,15 @@ document.querySelectorAll('[data-account-form]').forEach((accountForm) => {
     const applicantType = accountForm.querySelector('[data-applicant-type]');
     const positionField = accountForm.querySelector('[data-teaching-position-field]');
     const positionSelect = accountForm.querySelector('[name="plaza_jornada"]');
+    const nonTeachingKeyField = accountForm.querySelector('[data-non-teaching-budget-key-field]');
+    const nonTeachingKeyInput = accountForm.querySelector('[name="clave_presupuestal"]');
 
-    if (
-        applicantType instanceof HTMLSelectElement
-        && positionField instanceof HTMLElement
-        && positionSelect instanceof HTMLSelectElement
-    ) {
+    if (applicantType instanceof HTMLSelectElement) {
         const updateAccountFields = () => {
             const isApplicant = !(roleSelect instanceof HTMLSelectElement)
                 || roleSelect.value === 'usuario';
             const isTeachingApplicant = isApplicant && applicantType.value === 'aspirante_docente';
+            const isNonTeachingApplicant = isApplicant && applicantType.value === 'aspirante_no_docente';
 
             if (applicantFields instanceof HTMLElement) {
                 applicantFields.hidden = !isApplicant;
@@ -228,12 +570,27 @@ document.querySelectorAll('[data-account-form]').forEach((accountForm) => {
                 });
             }
 
-            positionField.hidden = !isTeachingApplicant;
-            positionSelect.disabled = !isTeachingApplicant;
-            positionSelect.required = isTeachingApplicant;
+            if (positionField instanceof HTMLElement && positionSelect instanceof HTMLSelectElement) {
+                positionField.hidden = !isTeachingApplicant;
+                positionSelect.disabled = !isTeachingApplicant;
+                positionSelect.required = isTeachingApplicant;
 
-            if (!isTeachingApplicant) {
-                positionSelect.value = '';
+                if (!isTeachingApplicant) {
+                    positionSelect.value = '';
+                }
+            }
+
+            if (
+                nonTeachingKeyField instanceof HTMLElement
+                && (nonTeachingKeyInput instanceof HTMLInputElement || nonTeachingKeyInput instanceof HTMLSelectElement)
+            ) {
+                nonTeachingKeyField.hidden = !isNonTeachingApplicant;
+                nonTeachingKeyInput.disabled = !isNonTeachingApplicant;
+                nonTeachingKeyInput.required = isNonTeachingApplicant;
+
+                if (!isNonTeachingApplicant) {
+                    nonTeachingKeyInput.value = '';
+                }
             }
         };
 
@@ -248,6 +605,7 @@ const convocatoriaForm = document.querySelector('[data-convocatoria-form]');
 if (convocatoriaForm) {
     const typeControls = convocatoriaForm.querySelectorAll('[data-convocatoria-type]');
     const detailSections = convocatoriaForm.querySelectorAll('[data-convocatoria-details]');
+    const openOnlySections = convocatoriaForm.querySelectorAll('[data-open-convocatoria-only]');
     const startDateInput = convocatoriaForm.querySelector('[name="fecha_inicio"]');
     const endDateInput = convocatoriaForm.querySelector('[name="fecha_fin"]');
     const personnelTypeInput = convocatoriaForm.querySelector('[name="tipo_personal"]');
@@ -350,6 +708,42 @@ if (convocatoriaForm) {
         }
     };
 
+    if (convocatoriaForm.hasAttribute('data-publication-driven-creation')) {
+        const publicationDateField = convocatoriaForm.querySelector('[name="fecha_publicacion"]');
+        const closingDateSummary = convocatoriaForm.querySelector('[data-automatic-closing-date]');
+        const reviewDeadlineSummary = convocatoriaForm.querySelector('[data-automatic-review-deadline]');
+
+        const updateAutomaticSchedule = () => {
+            if (
+                !(publicationDateField instanceof HTMLInputElement)
+                || !publicationDateField.value
+                || !startDateInput
+                || !endDateInput
+            ) {
+                return;
+            }
+
+            const closingDate = addWeekdays(publicationDateField.value, 10);
+            const reviewDeadline = addCalendarDays(publicationDateField.value, 60);
+            startDateInput.value = publicationDateField.value;
+            endDateInput.value = closingDate;
+            convocatoriaForm.dataset.publicationDate = publicationDateField.value;
+
+            if (closingDateSummary) {
+                closingDateSummary.textContent = `${formatDate(publicationDateField.value)} al ${formatDate(closingDate)}`;
+            }
+
+            if (reviewDeadlineSummary) {
+                reviewDeadlineSummary.textContent = formatDate(reviewDeadline);
+            }
+
+            updateClosingDateRules();
+        };
+
+        publicationDateField?.addEventListener('change', updateAutomaticSchedule);
+        updateAutomaticSchedule();
+    }
+
     if (startDateInput && endDateInput) {
         endDateInput.addEventListener('change', () => {
             endDateWasEdited = true;
@@ -372,12 +766,18 @@ if (convocatoriaForm) {
     const updateConvocatoriaDetails = () => {
         const tipoPersonal = convocatoriaForm.querySelector('[name="tipo_personal"]')?.value;
         const tipoConcurso = convocatoriaForm.querySelector('[name="tipo_concurso"]')?.value;
+        const isOpen = tipoConcurso === 'Abierta';
 
         detailSections.forEach((section) => {
             const isSelected = section.dataset.tipoPersonal === tipoPersonal
                 && (section.dataset.tipoConcurso === '*' || section.dataset.tipoConcurso === tipoConcurso);
             section.hidden = !isSelected;
             section.disabled = !isSelected;
+        });
+
+        openOnlySections.forEach((section) => {
+            section.hidden = !isOpen;
+            section.disabled = !isOpen;
         });
     };
 

@@ -43,4 +43,8 @@ return [
         'folder' => env('ONEDRIVE_FOLDER', 'SistemaConvocatoria'),
     ],
 
+    'libreoffice' => [
+        'binary' => env('LIBREOFFICE_BINARY'),
+    ],
+
 ];

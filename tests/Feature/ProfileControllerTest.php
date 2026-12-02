@@ -175,7 +175,29 @@ class ProfileControllerTest extends TestCase
             ->assertSee('data-profile-toggle', false)
             ->assertSee('data-theme-toggle', false)
             ->assertSee('Mi perfil')
-            ->assertSee('Configuración');
+            ->assertSee('Configuración')
+            ->assertDontSee('Plantillas de convocatorias')
+            ->assertDontSee('Información complementaria');
+    }
+
+    public function test_administrative_roles_see_template_and_supplementary_information_links_in_profile_menu(): void
+    {
+        foreach ([User::ROLE_ADMIN, User::ROLE_HR] as $role) {
+            $user = User::factory()->create(['role' => $role]);
+
+            $this->actingAs($user)
+                ->get(route('profile.settings'))
+                ->assertOk()
+                ->assertSee('Plantillas de convocatorias')
+                ->assertSee(route('admin.convocatoria-plantillas.index'), false)
+                ->assertSee('Información complementaria')
+                ->assertSeeInOrder([
+                    'href="'.route('admin.convocatorias.index').'"',
+                    '<span>Convocatorias</span>',
+                    'href="'.route('admin.catalogos-excel.index').'"',
+                    'Información complementaria',
+                ], false);
+        }
     }
 
     private function fakeProfilePhoto(string $name): UploadedFile

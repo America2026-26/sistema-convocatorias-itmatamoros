@@ -1,0 +1,487 @@
+<?php
+
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
+use App\Models\CatalogoExcel;
+use App\Models\CatalogoExcelTipo;
+use App\Models\CatalogoPlaza;
+use App\Models\CatalogoSalario;
+use App\Services\CatalogoExcelExporter;
+use App\Services\CatalogoExcelImporter;
+use App\Services\TeachingPlazaAvailability;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
+
+class CatalogoExcelController extends Controller
+{
+    private const MAX_FILE_SIZE_KB = 20480;
+
+    private const GUIDE_PATH = 'guias/catalogos-excel.pdf';
+
+    public function index(): View
+    {
+        return view('admin.catalogos-excel.index', [
+            'currentFiles' => CatalogoExcel::query()
+                ->where('es_actual', true)
+                ->with('publicador')
+                ->get()
+                ->keyBy('tipo'),
+            'history' => CatalogoExcel::query()
+                ->with('publicador')
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->paginate(5),
+            'types' => CatalogoExcel::TYPES,
+            'counts' => [
+                CatalogoExcel::TYPE_POSITIONS => CatalogoPlaza::query()
+                    ->where('tipo_personal', CatalogoPlaza::PERSONNEL_TEACHING)
+                    ->count(),
+                CatalogoExcel::TYPE_SALARIES => CatalogoSalario::query()
+                    ->where('tipo_personal', CatalogoPlaza::PERSONNEL_TEACHING)
+                    ->count(),
+                CatalogoExcel::TYPE_NON_TEACHING_POSITIONS => CatalogoPlaza::query()
+                    ->where('tipo_personal', CatalogoPlaza::PERSONNEL_NON_TEACHING)
+                    ->count(),
+                CatalogoExcel::TYPE_NON_TEACHING_SALARIES => CatalogoSalario::query()
+                    ->where('tipo_personal', CatalogoPlaza::PERSONNEL_NON_TEACHING)
+                    ->count(),
+            ],
+            'guideAvailable' => Storage::disk('local')->exists(self::GUIDE_PATH),
+        ]);
+    }
+
+    public function store(Request $request, CatalogoExcelImporter $importer): RedirectResponse
+    {
+        $data = $request->validate([
+            'archivo_plazas' => [
+                'nullable',
+                'file',
+                'mimes:xls,xlsx',
+                'extensions:xls,xlsx',
+                'max:'.self::MAX_FILE_SIZE_KB,
+            ],
+            'archivo_salarios' => [
+                'nullable',
+                'file',
+                'mimes:xls,xlsx',
+                'extensions:xls,xlsx',
+                'max:'.self::MAX_FILE_SIZE_KB,
+            ],
+            'archivo_plazas_no_docentes' => [
+                'nullable',
+                'file',
+                'mimes:xls,xlsx',
+                'extensions:xls,xlsx',
+                'max:'.self::MAX_FILE_SIZE_KB,
+            ],
+            'archivo_salarios_no_docentes' => [
+                'nullable',
+                'file',
+                'mimes:xls,xlsx',
+                'extensions:xls,xlsx',
+                'max:'.self::MAX_FILE_SIZE_KB,
+            ],
+        ], [
+            'archivo_plazas.mimes' => 'El archivo de plazas debe ser un Excel .xls o .xlsx válido.',
+            'archivo_plazas.extensions' => 'El archivo de plazas debe tener extensión .xls o .xlsx.',
+            'archivo_plazas.max' => 'El archivo de plazas no puede superar los 20 MB.',
+            'archivo_salarios.mimes' => 'El archivo salarial debe ser un Excel .xls o .xlsx válido.',
+            'archivo_salarios.extensions' => 'El archivo salarial debe tener extensión .xls o .xlsx.',
+            'archivo_salarios.max' => 'El archivo salarial no puede superar los 20 MB.',
+            'archivo_plazas_no_docentes.mimes' => 'El archivo de plazas no docentes debe ser un Excel .xls o .xlsx válido.',
+            'archivo_plazas_no_docentes.extensions' => 'El archivo de plazas no docentes debe tener extensión .xls o .xlsx.',
+            'archivo_plazas_no_docentes.max' => 'El archivo de plazas no docentes no puede superar los 20 MB.',
+            'archivo_salarios_no_docentes.mimes' => 'El archivo salarial no docente debe ser un Excel .xls o .xlsx válido.',
+            'archivo_salarios_no_docentes.extensions' => 'El archivo salarial no docente debe tener extensión .xls o .xlsx.',
+            'archivo_salarios_no_docentes.max' => 'El archivo salarial no docente no puede superar los 20 MB.',
+        ]);
+
+        $imports = [];
+
+        if (isset($data['archivo_plazas'])) {
+            $imports[CatalogoExcel::TYPE_POSITIONS] = [
+                'file' => $data['archivo_plazas'],
+                'rows' => $importer->parsePlazas($data['archivo_plazas']),
+            ];
+        }
+
+        if (isset($data['archivo_salarios'])) {
+            $imports[CatalogoExcel::TYPE_SALARIES] = [
+                'file' => $data['archivo_salarios'],
+                'rows' => $importer->parseSalarios($data['archivo_salarios']),
+            ];
+        }
+
+        if (isset($data['archivo_plazas_no_docentes'])) {
+            $imports[CatalogoExcel::TYPE_NON_TEACHING_POSITIONS] = [
+                'file' => $data['archivo_plazas_no_docentes'],
+                'rows' => $importer->parsePlazasNoDocentes($data['archivo_plazas_no_docentes']),
+            ];
+        }
+
+        if (isset($data['archivo_salarios_no_docentes'])) {
+            $imports[CatalogoExcel::TYPE_NON_TEACHING_SALARIES] = [
+                'file' => $data['archivo_salarios_no_docentes'],
+                'rows' => $importer->parseSalariosNoDocentes($data['archivo_salarios_no_docentes']),
+            ];
+        }
+
+        if ($imports === []) {
+            throw ValidationException::withMessages([
+                'archivos' => 'Selecciona al menos un archivo Excel para importar.',
+            ]);
+        }
+
+        ksort($imports);
+        $storedFiles = [];
+
+        try {
+            foreach ($imports as $type => $import) {
+                $file = $import['file'];
+                $extension = strtolower($file->getClientOriginalExtension());
+                $path = $file->storeAs(
+                    'catalogos-excel/'.$type,
+                    Str::uuid().'.'.$extension,
+                    'local',
+                );
+
+                if (! is_string($path) || $path === '') {
+                    throw new RuntimeException('No fue posible guardar uno de los archivos del catálogo.');
+                }
+
+                $storedFiles[$type] = [
+                    'path' => $path,
+                    'name' => mb_substr($file->getClientOriginalName(), 0, 255),
+                    'rows' => $import['rows'],
+                ];
+            }
+
+            DB::transaction(function () use ($storedFiles, $request): void {
+                foreach ($storedFiles as $type => $file) {
+                    CatalogoExcelTipo::query()->whereKey($type)->lockForUpdate()->firstOrFail();
+
+                    if (in_array($type, [
+                        CatalogoExcel::TYPE_POSITIONS,
+                        CatalogoExcel::TYPE_NON_TEACHING_POSITIONS,
+                    ], true)) {
+                        $personnelType = $type === CatalogoExcel::TYPE_POSITIONS
+                            ? CatalogoPlaza::PERSONNEL_TEACHING
+                            : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+                        $this->replacePlazaCatalog($file['rows'], $personnelType);
+                    } else {
+                        $personnelType = $type === CatalogoExcel::TYPE_SALARIES
+                            ? CatalogoPlaza::PERSONNEL_TEACHING
+                            : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+                        $this->replaceSalaryCatalog($file['rows'], $personnelType);
+                    }
+
+                    CatalogoExcel::query()
+                        ->where('tipo', $type)
+                        ->where('es_actual', true)
+                        ->update(['es_actual' => false]);
+
+                    CatalogoExcel::create([
+                        'tipo' => $type,
+                        'publicado_por' => $request->user()->id,
+                        'nombre_archivo' => $file['name'],
+                        'ruta_archivo' => $file['path'],
+                        'registros_importados' => count($file['rows']),
+                        'es_actual' => true,
+                    ]);
+
+                    AuditLog::record('catalogo.excel_imported', $request->user(), null, [
+                        'tipo' => $type,
+                        'nombre_archivo' => $file['name'],
+                        'registros_importados' => count($file['rows']),
+                    ]);
+                }
+            });
+        } catch (Throwable $exception) {
+            foreach ($storedFiles as $file) {
+                if (! Storage::disk('local')->delete($file['path'])) {
+                    Log::error('No se pudo limpiar un archivo de catálogo tras fallar su importación.', [
+                        'path' => $file['path'],
+                        'exception' => $exception->getMessage(),
+                    ]);
+                }
+            }
+
+            throw $exception;
+        }
+
+        return redirect()
+            ->route('admin.catalogos-excel.index')
+            ->with('status', 'El catálogo se importó correctamente; su versión anterior se conserva en el historial.');
+    }
+
+    public function destroy(Request $request, CatalogoExcel $archivo): RedirectResponse
+    {
+        abort_unless(array_key_exists($archivo->tipo, CatalogoExcel::TYPES), 404);
+
+        $disk = Storage::disk('local');
+        $wasCurrent = false;
+
+        DB::transaction(function () use ($request, $archivo, $disk, &$wasCurrent): void {
+            CatalogoExcelTipo::query()
+                ->whereKey($archivo->tipo)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $archivo = CatalogoExcel::query()->lockForUpdate()->findOrFail($archivo->id);
+
+            if ($disk->exists($archivo->ruta_archivo) && ! $disk->delete($archivo->ruta_archivo)) {
+                throw new RuntimeException('No fue posible eliminar el archivo privado del catálogo.');
+            }
+
+            $wasCurrent = $archivo->es_actual;
+
+            if ($wasCurrent && in_array($archivo->tipo, [
+                CatalogoExcel::TYPE_POSITIONS,
+                CatalogoExcel::TYPE_NON_TEACHING_POSITIONS,
+            ], true)) {
+                $personnelType = $archivo->tipo === CatalogoExcel::TYPE_POSITIONS
+                    ? CatalogoPlaza::PERSONNEL_TEACHING
+                    : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+                CatalogoPlaza::query()->where('tipo_personal', $personnelType)->delete();
+            } elseif ($wasCurrent) {
+                $personnelType = $archivo->tipo === CatalogoExcel::TYPE_SALARIES
+                    ? CatalogoPlaza::PERSONNEL_TEACHING
+                    : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+                CatalogoSalario::query()->where('tipo_personal', $personnelType)->delete();
+            }
+
+            AuditLog::record('catalogo.excel_deleted', $request->user(), null, [
+                'catalogo_id' => $archivo->id,
+                'tipo' => $archivo->tipo,
+                'nombre_archivo' => $archivo->nombre_archivo,
+                'catalogo_vigente_eliminado' => $wasCurrent,
+            ]);
+
+            $archivo->delete();
+        });
+
+        return redirect()
+            ->route('admin.catalogos-excel.index')
+            ->with(
+                'status',
+                $wasCurrent
+                    ? 'Se eliminó la versión y se retiraron sus datos vigentes del catálogo.'
+                    : 'Se eliminó la versión histórica del catálogo.',
+            );
+    }
+
+    public function download(CatalogoExcel $archivo): StreamedResponse
+    {
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists($archivo->ruta_archivo), 404);
+
+        $extension = strtolower(pathinfo($archivo->nombre_archivo, PATHINFO_EXTENSION));
+        $downloadName = sprintf(
+            'catalogo-%s-%s.%s',
+            $archivo->tipo,
+            $archivo->created_at->format('Y-m'),
+            $extension,
+        );
+        $contentType = $extension === 'xls'
+            ? 'application/vnd.ms-excel'
+            : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+        return $disk->download($archivo->ruta_archivo, $downloadName, [
+            'Content-Type' => $contentType,
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function downloadXlsx(CatalogoExcel $archivo, CatalogoExcelExporter $exporter): BinaryFileResponse|StreamedResponse
+    {
+        return $exporter->downloadXlsx($archivo);
+    }
+
+    public function downloadPdf(CatalogoExcel $archivo, CatalogoExcelExporter $exporter): Response
+    {
+        return $exporter->downloadPdf($archivo);
+    }
+
+    public function downloadGuide(): StreamedResponse
+    {
+        $disk = Storage::disk('local');
+        abort_unless($disk->exists(self::GUIDE_PATH), 404);
+
+        return $disk->download(self::GUIDE_PATH, 'guia-carga-catalogos-excel.pdf', [
+            'Content-Type' => 'application/pdf',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function lookup(Request $request, string $clave): JsonResponse
+    {
+        $validated = $request->validate([
+            'tipo_personal' => ['nullable', Rule::in([
+                CatalogoPlaza::PERSONNEL_TEACHING,
+                CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            ])],
+        ]);
+        $personnelType = $validated['tipo_personal'] ?? CatalogoPlaza::PERSONNEL_TEACHING;
+        $plaza = CatalogoPlaza::query()
+            ->where('tipo_personal', $personnelType)
+            ->where('clave_presupuestal', mb_strtoupper(trim($clave)))
+            ->first();
+
+        if ($plaza === null) {
+            return response()->json([
+                'message' => 'No se encontró esa clave presupuestal en el catálogo vigente.',
+            ], 404);
+        }
+
+        $salary = CatalogoSalario::query()
+            ->where('tipo_personal', $personnelType)
+            ->where('clave_presupuestal', $plaza->clave_presupuestal)
+            ->value('sueldo_mensual');
+
+        return response()->json([
+            'data' => [
+                'clave_presupuestal' => $plaza->clave_presupuestal,
+                'categoria' => $plaza->categoria,
+                'descripcion_plaza' => $plaza->descripcion_plaza,
+                'grupo_puesto' => $plaza->grupo_puesto,
+                'horas' => $plaza->horas_plaza,
+                'jornada_dias' => $plaza->dias_trabajo,
+                'horario_laboral' => $plaza->horario_labores,
+                'area_conocimiento' => $plaza->area_conocimiento,
+                'area_materia' => $plaza->disciplina_area_conocimiento,
+                'asignaturas' => $plaza->asignaturas ?? [],
+                'adscripcion' => $plaza->adscripcion,
+                'departamento_adscripcion' => $plaza->departamento_adscripcion,
+                'perfil_academico' => $plaza->perfil_academico_requerido,
+                'requisitos_reglamentarios' => $plaza->requisitos_reglamentarios,
+                'periodo_contratacion' => $plaza->periodo_contratacion,
+                'escolaridad_minima' => $plaza->escolaridad_minima,
+                'competencias' => $plaza->competencias,
+                'requisitos_ingreso' => $plaza->requisitos_ingreso,
+                'salario' => $salary,
+            ],
+        ]);
+    }
+
+    public function suggestions(
+        Request $request,
+        TeachingPlazaAvailability $plazaAvailability,
+    ): JsonResponse {
+        $validated = $request->validate([
+            'q' => ['nullable', 'string', 'min:1', 'max:100'],
+            'tipo_personal' => ['nullable', Rule::in([
+                CatalogoPlaza::PERSONNEL_TEACHING,
+                CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            ])],
+        ]);
+        $personnelType = $validated['tipo_personal'] ?? CatalogoPlaza::PERSONNEL_TEACHING;
+        $searchTerm = $validated['q'] ?? null;
+        $unavailableBudgetKeys = $plazaAvailability->unavailableBudgetKeys($personnelType);
+        $availableCodes = $personnelType === CatalogoPlaza::PERSONNEL_TEACHING
+            ? $plazaAvailability->availablePositionCodes()
+            : [];
+        $unavailableCodes = $plazaAvailability->unavailablePositionCodes();
+
+        if ($personnelType === CatalogoPlaza::PERSONNEL_TEACHING && $availableCodes === []) {
+            return response()->json(['data' => []]);
+        }
+
+        $plazas = CatalogoPlaza::query()
+            ->where('tipo_personal', $personnelType)
+            ->when(is_string($searchTerm) && $searchTerm !== '', function ($query) use ($searchTerm): void {
+                $search = '%'.mb_strtoupper($searchTerm).'%';
+                $query->where(function ($query) use ($search): void {
+                    $query->where('clave_presupuestal', 'like', $search)
+                        ->orWhere('descripcion_plaza', 'like', $search)
+                        ->orWhere('categoria', 'like', $search);
+                });
+            })
+            ->when($personnelType === CatalogoPlaza::PERSONNEL_TEACHING, function ($query) use ($availableCodes): void {
+                $query->where(function ($query) use ($availableCodes): void {
+                    $query->where('clave_presupuestal', 'like', '%'.$availableCodes[0].'%');
+
+                    foreach (array_slice($availableCodes, 1) as $code) {
+                        $query->orWhere('clave_presupuestal', 'like', '%'.$code.'%');
+                    }
+                });
+            })
+            ->when($unavailableCodes !== [] && $personnelType === CatalogoPlaza::PERSONNEL_TEACHING, function ($query) use ($unavailableCodes): void {
+                foreach ($unavailableCodes as $code) {
+                    $query->where('clave_presupuestal', 'not like', '%'.$code.'%');
+                }
+            })
+            ->when($unavailableBudgetKeys !== [], fn ($query) => $query->whereNotIn('clave_presupuestal', $unavailableBudgetKeys))
+            ->orderBy('clave_presupuestal')
+            ->limit(10)
+            ->get([
+                'clave_presupuestal',
+                'categoria',
+                'descripcion_plaza',
+            ]);
+
+        return response()->json([
+            'data' => $plazas->map(static fn (CatalogoPlaza $plaza): array => [
+                'clave_presupuestal' => $plaza->clave_presupuestal,
+                'categoria' => $plaza->categoria,
+                'descripcion_plaza' => $plaza->descripcion_plaza,
+            ])->all(),
+        ]);
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     */
+    private function replacePlazaCatalog(array $rows, string $personnelType): void
+    {
+        CatalogoPlaza::query()->where('tipo_personal', $personnelType)->delete();
+
+        foreach (array_chunk($rows, 100) as $chunk) {
+            CatalogoPlaza::query()->insert(array_map(
+                static fn (array $row): array => [
+                    ...$row,
+                    'tipo_personal' => $personnelType,
+                    'asignaturas' => json_encode($row['asignaturas'], JSON_THROW_ON_ERROR),
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
+                $chunk,
+            ));
+        }
+    }
+
+    /**
+     * @param  list<array{clave_presupuestal: string, sueldo_mensual: string}>  $rows
+     */
+    private function replaceSalaryCatalog(array $rows, string $personnelType): void
+    {
+        CatalogoSalario::query()->where('tipo_personal', $personnelType)->delete();
+
+        foreach (array_chunk($rows, 500) as $chunk) {
+            CatalogoSalario::query()->insert(array_map(
+                static fn (array $row): array => [
+                    ...$row,
+                    'tipo_personal' => $personnelType,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ],
+                $chunk,
+            ));
+        }
+    }
+}

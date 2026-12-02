@@ -172,6 +172,9 @@
             <tr>
                 <th>Convocatoria</th>
                 <th>Tipo</th>
+                <th>Clave presupuestal</th>
+                <th>Plaza</th>
+                <th class="number">Salario mensual</th>
                 <th class="number">Total de postulantes</th>
                 <th class="number">Hombres</th>
                 <th class="number">Mujeres</th>
@@ -183,6 +186,11 @@
                 <tr>
                     <td>{{ $convocatoria['titulo'] }}</td>
                     <td>{{ $convocatoria['tipoConcurso'] }}</td>
+                    <td>{{ $convocatoria['clavePresupuestal'] ?? '—' }}</td>
+                    <td>{{ $convocatoria['descripcionPlaza'] ?? '—' }}</td>
+                    <td class="number">
+                        {{ $convocatoria['salario'] === null ? '—' : '$'.number_format((float) $convocatoria['salario'], 2) }}
+                    </td>
                     <td class="number">{{ $convocatoria['totalPostulantes'] }}</td>
                     <td class="number">{{ $convocatoria['hombres'] }}</td>
                     <td class="number">{{ $convocatoria['mujeres'] }}</td>
@@ -190,7 +198,7 @@
                 </tr>
             @empty
                 <tr>
-                    <td class="empty" colspan="6">No hay convocatorias con actividad en este periodo.</td>
+                    <td class="empty" colspan="9">No hay convocatorias con actividad en este periodo.</td>
                 </tr>
             @endforelse
         </tbody>

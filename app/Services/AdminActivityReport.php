@@ -18,7 +18,17 @@ class AdminActivityReport
      *     closedConvocatoriasCount: int,
      *     applicationsCount: int,
      *     applicationsByUser: list<array{userName: string, totalConvocatorias: int, convocatorias: list<string>}>,
-     *     applicationsByConvocatoria: list<array{titulo: string, tipoConcurso: string, totalPostulantes: int, hombres: int, mujeres: int, sinDato: int}>
+     *     applicationsByConvocatoria: list<array{
+     *         titulo: string,
+     *         tipoConcurso: string,
+     *         clavePresupuestal: ?string,
+     *         descripcionPlaza: ?string,
+     *         salario: ?string,
+     *         totalPostulantes: int,
+     *         hombres: int,
+     *         mujeres: int,
+     *         sinDato: int
+     *     }>
      * }
      */
     public function forPeriod(CarbonInterface $start, CarbonInterface $end): array
@@ -59,7 +69,7 @@ class AdminActivityReport
             })
             ->orderBy('titulo')
             ->orderBy('id')
-            ->get(['id', 'titulo', 'tipo_concurso']);
+            ->get(['id', 'titulo', 'tipo_concurso', 'salario', 'detalles_especificos']);
 
         return [
             'usersRegisteredCount' => User::withTrashed()
@@ -106,6 +116,9 @@ class AdminActivityReport
                     return [
                         'titulo' => $convocatoria->titulo,
                         'tipoConcurso' => $convocatoria->tipo_concurso,
+                        'clavePresupuestal' => data_get($convocatoria->detalles_especificos, 'clave_presupuestal'),
+                        'descripcionPlaza' => data_get($convocatoria->detalles_especificos, 'descripcion_plaza'),
+                        'salario' => $convocatoria->salario,
                         'totalPostulantes' => $convocatoriaApplications->count(),
                         'hombres' => $convocatoriaApplications
                             ->filter(fn (Postulacion $application): bool => $application->user?->sexo === User::SEX_MAN)

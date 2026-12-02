@@ -1,3 +1,4 @@
+<!-- Archived legacy Blade template; retained for reference only and not executed. -->
 @php
     $isTeaching = $convocatoria->tipo_personal === 'Docente';
     $selectedPositions = (array) ($details['plazas_seleccionadas'] ?? []);
@@ -68,6 +69,10 @@
         .section-heading { background: #555; color: #fff; font-size: 8.5pt; margin: 8pt 0 5pt; padding: 4pt 6pt; text-align: center; }
         .copy { margin: 5pt 0; text-align: justify; }
         .compact { font-size: 8pt; line-height: 1.17; }
+        .timeline-page { font-size: 7.5pt; line-height: 1.08; }
+        .timeline-page .details-table th, .timeline-page .details-table td { padding: 2pt; }
+        .timeline-page .requirements { margin-top: 4pt; }
+        .timeline-page .requirements p { margin: 2pt 0; }
         .details-table, .annex-table { border-collapse: collapse; width: 100%; }
         .details-table { margin: 5pt 0; }
         .details-table th, .details-table td, .annex-table th, .annex-table td { border: 1px solid #555; padding: 4pt; vertical-align: top; }
@@ -76,6 +81,8 @@
         .plaza-list { margin-top: 5pt; }
         .plaza-list ul, .plain-list { margin: 3pt 0 0; padding-left: 15pt; }
         .plaza-list li, .plain-list li { margin-bottom: 2pt; }
+        .evaluation-list { font-size: 6.4pt; line-height: 1.05; margin-top: 1pt; }
+        .evaluation-list li { margin-bottom: 0; }
         .knowledge-list { margin: 3pt 0 0; padding-left: 13pt; }
         .requirements { margin-top: 6pt; }
         .requirements p { margin: 4pt 0; text-align: justify; }
@@ -291,7 +298,7 @@
             <table class="masthead-table"><tr><td class="logo-cell"><img class="institution-logo" src="{{ public_path('images/convocatorias/encabezado-completo-pdf.png') }}" alt="Secretaría de Educación Pública y Tecnológico Nacional de México"></td><td class="direction-cell"><img class="direction-logo" src="{{ public_path('images/convocatorias/direccion-general.png') }}" alt="Dirección General"></td></tr></table>
             <h2 class="page-title">Periodos de convocatoria, trámites e inconformidades</h2>
         </header>
-        <main class="page-body compact">
+        <main class="page-body compact timeline-page">
             <table class="details-table timeline-table">
                 <tbody>
                     <tr><th>Periodo de vigencia de la convocatoria</th><td>{{ $publicationDate->format('d/m/Y') }} al {{ $publicationDeadline->format('d/m/Y') }} (60 días naturales a partir de la publicación).</td></tr>
@@ -300,13 +307,9 @@
                         <th>{{ $isTeaching ? 'Lugar, fecha y hora de presentación de las pruebas (Artículo 129 del RITPDIT)' : 'Fechas y medios de evaluación' }}</th>
                         <td>
                             @if ($isTeaching)
-                                {{ isset($details['fecha_evaluacion']) ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y') : 'Fecha por definir' }},
-                                {{ $details['hora_evaluacion'] ?? 'hora por definir' }},
-                                {{ $details['lugar_evaluacion'] ?? 'lugar por definir' }}. Se notificará por el medio de comunicación oficial.
-                                @if (filled($details['pruebas_evaluacion'] ?? null))
-                                    <br><strong>Pruebas indicadas para esta convocatoria:</strong>
-                                    <ul class="plain-list">@foreach ((array) $details['pruebas_evaluacion'] as $test)<li>{{ $test }}</li>@endforeach</ul>
-                                @endif
+                                Las fechas, horas y lugares de las pruebas serán comunicados por el medio oficial.
+                                <br><strong>Pruebas de evaluación:</strong>
+                                <ul class="plain-list evaluation-list">@foreach (\App\Models\Convocatoria::EVALUATION_TESTS as $test)<li>{{ $test }}</li>@endforeach</ul>
                             @else
                                 Las fechas, etapas y medios de evaluación aplicables se comunicarán por los medios oficiales a las personas participantes.
                             @endif

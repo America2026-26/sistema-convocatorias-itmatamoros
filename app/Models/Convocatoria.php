@@ -57,6 +57,7 @@ class Convocatoria extends Model
 
     protected $fillable = [
         'titulo',
+        'numero_convocatoria',
         'tipo_concurso',
         'tipo_personal',
         'categoria_nivel',
@@ -65,6 +66,7 @@ class Convocatoria extends Model
         'salario',
         'fecha_inicio',
         'fecha_fin',
+        'fecha_publicacion',
         'estatus',
         'requisitos_especificos',
         'detalles_especificos',
@@ -94,11 +96,6 @@ class Convocatoria extends Model
     public function postulaciones(): HasMany
     {
         return $this->hasMany(Postulacion::class);
-    }
-
-    public function excelFiles(): HasMany
-    {
-        return $this->hasMany(ConvocatoriaExcel::class);
     }
 
     public function availablePositionsCount(): int

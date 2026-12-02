@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\CatalogoPlaza;
+use App\Models\CatalogoSalario;
 use App\Models\Convocatoria;
 use App\Models\Inconformidad;
 use App\Models\Postulacion;
@@ -16,20 +18,12 @@ class DictaminadorWorkspaceTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const EXPECTED_TEACHING_POSITION_CODES = [
-        'E3617', 'E3717', 'E3817',
-        'E3615', 'E3715', 'E3815',
-        'E3613', 'E3713', 'E3813',
-        'E3611', 'E3711', 'E3811',
-        'E3609', 'E3709', 'E3809',
-        'E3607', 'E3707', 'E3807',
-    ];
-
     public function test_creating_convocatoria_defaults_close_date_to_ten_business_days(): void
     {
+        $this->travelTo('2026-12-01 12:00:00');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
-        $data['fecha_inicio'] = '2026-12-01';
+        $data['fecha_publicacion'] = '2026-12-01';
         unset($data['fecha_fin']);
 
         $this->actingAs($admin)
@@ -39,40 +33,340 @@ class DictaminadorWorkspaceTest extends TestCase
         $convocatoria = Convocatoria::query()->firstOrFail();
         $this->assertSame('2026-12-01', $convocatoria->fecha_inicio->format('Y-m-d'));
         $this->assertSame('2026-12-15', $convocatoria->fecha_fin->format('Y-m-d'));
+        $this->assertSame('2026-12-01', $convocatoria->detalles_especificos['fecha_recepcion_inicio']);
+        $this->assertSame('2026-12-15', $convocatoria->detalles_especificos['fecha_recepcion_fin']);
+        $this->assertSame('2027-01-30', $convocatoria->detalles_especificos['fecha_limite_dictamenes']);
     }
 
-    public function test_docente_convocatoria_accepts_close_date_at_ten_business_day_limit(): void
+    public function test_convocatoria_number_can_repeat_between_open_and_closed_types(): void
     {
+        $this->createConvocatoria([
+            'numero_convocatoria' => 'CONV-2026-01',
+            'tipo_concurso' => 'Abierta',
+            'tipo_personal' => 'Docente',
+        ]);
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
-        $data['fecha_inicio'] = '2026-12-01';
-        $data['fecha_fin'] = '2026-12-15';
+        $data['numero_convocatoria'] = 'CONV-2026-01';
+        $data['tipo_concurso'] = 'Cerrada';
+        $data['tipo_personal'] = 'No docente';
+        $data['detalles'] = [
+            'clave_presupuestal' => 'ND-2026-01',
+            'descripcion_plaza' => 'Puesto administrativo',
+            'grupo_puesto' => 'Administrativo',
+            'categoria_vacante' => 'Nivel 4',
+            'salario' => '12000.00',
+            'horas' => '40',
+        ];
 
         $this->actingAs($admin)
             ->post(route('admin.convocatorias.store'), $data)
             ->assertRedirect(route('admin.convocatorias.index'));
 
-        $convocatoria = Convocatoria::query()->firstOrFail();
-        $this->assertSame('2026-12-01', $convocatoria->fecha_inicio->format('Y-m-d'));
-        $this->assertSame('2026-12-15', $convocatoria->fecha_fin->format('Y-m-d'));
+        $this->assertDatabaseCount('convocatorias', 2);
+        $this->assertDatabaseHas('convocatorias', [
+            'numero_convocatoria' => 'CONV-2026-01',
+            'tipo_concurso' => 'Abierta',
+        ]);
+        $this->assertDatabaseHas('convocatorias', [
+            'numero_convocatoria' => 'CONV-2026-01',
+            'tipo_concurso' => 'Cerrada',
+        ]);
     }
 
-    public function test_docente_convocatoria_rejects_close_date_after_ten_business_days(): void
+    public function test_convocatoria_number_is_rejected_when_reused_by_another_personnel_type(): void
     {
+        $this->createConvocatoria([
+            'numero_convocatoria' => 'DOC-TEST-001',
+            'tipo_concurso' => 'Abierta',
+            'tipo_personal' => 'No docente',
+        ]);
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
-        $data['fecha_inicio'] = '2026-12-01';
-        $data['fecha_fin'] = '2026-12-16';
+        $data['numero_convocatoria'] = 'doc-test-001';
 
         $this->actingAs($admin)
             ->post(route('admin.convocatorias.store'), $data)
-            ->assertSessionHasErrors('fecha_fin');
+            ->assertSessionHasErrors([
+                'numero_convocatoria' => 'El número ya está registrado para otra convocatoria del mismo tipo.',
+            ]);
+
+        $this->assertDatabaseCount('convocatorias', 1);
+    }
+
+    public function test_convocatoria_number_is_required_on_creation(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        unset($data['numero_convocatoria']);
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertSessionHasErrors([
+                'numero_convocatoria' => 'El número de convocatoria es obligatorio.',
+            ]);
 
         $this->assertDatabaseCount('convocatorias', 0);
     }
 
-    public function test_non_docente_convocatoria_rejects_close_date_before_ten_business_days(): void
+    public function test_open_teaching_creation_generates_title_and_allows_catalog_overrides(): void
     {
+        $this->travelTo('2026-12-01 12:00:00');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        CatalogoPlaza::query()->create([
+            'clave_presupuestal' => 'DOC-E3817-001',
+            'categoria' => 'Nivel 17',
+            'descripcion_plaza' => 'Profesor de sistemas',
+            'horas_plaza' => '40',
+            'dias_trabajo' => 'Lunes a viernes',
+            'horario_labores' => '08:00 a 16:00',
+            'area_conocimiento' => 'Ingeniería y Tecnología',
+            'disciplina_area_conocimiento' => 'Sistemas Computacionales',
+            'asignaturas' => ['Programación', 'Bases de datos'],
+            'adscripcion' => 'Facultad de Ingeniería',
+            'departamento_adscripcion' => 'Departamento de Computación',
+            'perfil_academico_requerido' => 'Doctorado en Computación',
+            'requisitos_reglamentarios' => 'Reglamento vigente',
+            'periodo_contratacion' => '10 meses',
+        ]);
+        CatalogoSalario::query()->create([
+            'clave_presupuestal' => 'DOC-E3817-001',
+            'sueldo_mensual' => '32500.00',
+        ]);
+
+        $this->actingAs($administrator)
+            ->get(route('admin.convocatorias.create', [
+                'tipo_concurso' => 'Abierta',
+                'tipo_personal' => 'Docente',
+            ]))
+            ->assertOk()
+            ->assertSee('name="lugar"', false)
+            ->assertSee('name="fecha_publicacion"', false)
+            ->assertDontSee('name="titulo"', false)
+            ->assertSee('name="detalles[clave_presupuestal]"', false)
+            ->assertSee('name="detalles[descripcion_plaza]"', false)
+            ->assertSee('name="detalles[salario]"', false)
+            ->assertSee('name="detalles[periodo_contratacion]"', false)
+            ->assertSee('name="detalles[horario_recepcion]"', false)
+            ->assertSee('Fecha límite de dictámenes y trámites')
+            ->assertDontSee('name="requisitos_especificos"', false)
+            ->assertDontSee('id="detalles_horas_docente_abierta"', false);
+
+        $this->post(route('admin.convocatorias.store'), [
+            'tipo_concurso' => 'Abierta',
+            'tipo_personal' => 'Docente',
+            'numero_convocatoria' => 'DOC-2026-001',
+            'lugar' => 'Instituto Tecnológico de Matamoros',
+            'fecha_publicacion' => '2026-12-01',
+            'detalles' => [
+                'clave_presupuestal' => 'DOC-E3817-001',
+                'descripcion_plaza' => 'Profesor de sistemas especializado',
+                'salario' => '36000.00',
+                'categoria_nivel' => 'Nivel 17 personalizado',
+                'periodo_contratacion' => '8 meses',
+                'horario_recepcion' => '09:00 a 14:00 horas',
+            ],
+        ])->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->firstOrFail();
+        $details = $convocatoria->detalles_especificos;
+        $this->assertSame(
+            'DOC-E3817-001 - Profesor de sistemas especializado',
+            $convocatoria->titulo,
+        );
+        $this->assertSame('2026-12-01', $convocatoria->fecha_publicacion->toDateString());
+        $this->assertSame('2026-12-01', $convocatoria->fecha_inicio->toDateString());
+        $this->assertSame('2026-12-15', $convocatoria->fecha_fin->toDateString());
+        $this->assertSame('DOC-2026-001', $details['numero_convocatoria']);
+        $this->assertSame('Instituto Tecnológico de Matamoros', $details['lugar_emision']);
+        $this->assertSame('Matamoros, Tamaulipas', $details['localidad_instituto']);
+        $this->assertSame('TecNM de Matamoros', $details['lugar_recepcion']);
+        $this->assertSame('09:00 a 14:00 horas', $details['horario_recepcion']);
+        $this->assertSame('8 meses', $details['periodo_contratacion']);
+        $this->assertSame('Profesor de sistemas especializado', $details['descripcion_plaza']);
+        $this->assertSame('Nivel 17 personalizado', $details['categoria_nivel']);
+        $this->assertSame('2027-01-30', $details['fecha_limite_dictamenes']);
+        $this->assertSame(['Programación', 'Bases de datos'], $details['asignaturas']);
+        $this->assertSame(Convocatoria::EVALUATION_TESTS, $details['pruebas_evaluacion']);
+        $this->assertSame('36000.00', $convocatoria->salario);
+
+        $this->actingAs($administrator)
+            ->post(route('admin.convocatorias.store'), [
+                'tipo_concurso' => 'Abierta',
+                'tipo_personal' => 'Docente',
+                'numero_convocatoria' => 'DOC-2026-002',
+                'lugar' => 'Matamoros, Tamaulipas',
+                'fecha_publicacion' => '2026-12-01',
+                'detalles' => ['clave_presupuestal' => 'DOC-E3817-001'],
+            ])
+            ->assertSessionHasErrors('detalles.clave_presupuestal');
+
+        $this->assertDatabaseCount('convocatorias', 1);
+    }
+
+    public function test_open_teaching_creation_uses_catalog_salary_when_the_form_sends_an_empty_value(): void
+    {
+        CatalogoPlaza::query()->create([
+            'clave_presupuestal' => 'DOC-E3817-002',
+            'categoria' => 'Nivel 17',
+            'descripcion_plaza' => 'Profesor de prueba',
+            'horas_plaza' => '40',
+            'dias_trabajo' => 'Lunes a viernes',
+            'horario_labores' => '08:00 a 16:00',
+            'area_conocimiento' => 'Ingeniería y Tecnología',
+            'disciplina_area_conocimiento' => 'Sistemas',
+            'asignaturas' => ['Programación'],
+            'adscripcion' => 'Instituto',
+            'departamento_adscripcion' => 'Departamento de Sistemas',
+            'perfil_academico_requerido' => 'Licenciatura en Sistemas',
+            'requisitos_reglamentarios' => 'Reglamento vigente',
+        ]);
+        CatalogoSalario::query()->create([
+            'clave_presupuestal' => 'DOC-E3817-002',
+            'sueldo_mensual' => '32500.00',
+        ]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('admin.convocatorias.store'), [
+                'tipo_concurso' => 'Abierta',
+                'tipo_personal' => 'Docente',
+                'numero_convocatoria' => 'DOC-2026-003',
+                'titulo' => 'Convocatoria con sueldo de catálogo',
+                'lugar' => 'Matamoros, Tamaulipas',
+                'fecha_publicacion' => today()->toDateString(),
+                'detalles' => [
+                    'clave_presupuestal' => 'DOC-E3817-002',
+                    'salario' => '',
+                    'documentacion_obligatoria' => 'Documentación requerida de prueba.',
+                ],
+            ])
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->firstOrFail();
+        $this->assertSame('32500.00', $convocatoria->salario);
+        $this->assertSame('32500.00', $convocatoria->detalles_especificos['salario']);
+    }
+
+    public function test_a_docente_reservation_does_not_block_the_same_no_docente_budget_key(): void
+    {
+        $sharedKey = 'SHARED-E3817-001';
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => $sharedKey,
+            'categoria' => 'Nivel docente',
+            'descripcion_plaza' => 'Plaza docente compartida',
+            'horas_plaza' => '40',
+            'dias_trabajo' => 'Lunes a viernes',
+            'horario_labores' => '08:00 a 16:00',
+            'area_conocimiento' => 'Ciencias',
+            'disciplina_area_conocimiento' => 'Sistemas',
+            'asignaturas' => ['Programación'],
+            'adscripcion' => 'Instituto',
+            'departamento_adscripcion' => 'Departamento docente',
+            'perfil_academico_requerido' => 'Licenciatura',
+            'requisitos_reglamentarios' => 'Reglamento vigente',
+        ]);
+        CatalogoSalario::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => $sharedKey,
+            'sueldo_mensual' => '30000.00',
+        ]);
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => $sharedKey,
+            'categoria' => 'Nivel no docente',
+            'descripcion_plaza' => 'Plaza no docente compartida',
+            'grupo_puesto' => 'Grupo administrativo',
+            'horas_plaza' => '40',
+            'dias_trabajo' => 'Lunes a viernes',
+            'horario_labores' => '09:00 a 17:00',
+            'adscripcion' => 'Instituto',
+            'escolaridad_minima' => 'Preparatoria',
+            'competencias' => 'Organización',
+            'requisitos_ingreso' => 'Experiencia comprobable',
+        ]);
+        CatalogoSalario::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => $sharedKey,
+            'sueldo_mensual' => '18000.00',
+        ]);
+        Convocatoria::query()->create([
+            'titulo' => 'Convocatoria docente activa',
+            'tipo_concurso' => 'Abierta',
+            'tipo_personal' => 'Docente',
+            'categoria_nivel' => 'Nivel docente',
+            'plaza_disponible' => '1',
+            'jornada_horario' => 'Tiempo completo',
+            'fecha_inicio' => today(),
+            'fecha_fin' => today()->addWeekdays(10),
+            'estatus' => 'Activa',
+            'detalles_especificos' => [
+                'clave_presupuestal' => $sharedKey,
+                'plazas_seleccionadas' => ['E3817'],
+            ],
+        ]);
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($administrator)
+            ->post(route('admin.convocatorias.store'), [
+                'numero_convocatoria' => 'ND-2026-001',
+                'tipo_concurso' => 'Abierta',
+                'tipo_personal' => 'No docente',
+                'lugar' => 'Instituto Tecnológico de Matamoros',
+                'fecha_publicacion' => today()->toDateString(),
+                'detalles' => [
+                    'clave_presupuestal' => $sharedKey,
+                    'descripcion_plaza' => 'Descripción manual',
+                    'grupo_puesto' => 'Grupo manual',
+                    'categoria_nivel' => 'Nivel manual',
+                    'salario' => '1',
+                    'jornada_horario' => 'Horario manual',
+                    'adscripcion' => 'Adscripción manual',
+                    'escolaridad_minima' => 'Escolaridad manual',
+                    'competencias' => 'Competencias manuales',
+                    'requisitos_ingreso' => 'Requisitos manuales',
+                ],
+            ])
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->where('tipo_personal', 'No docente')->firstOrFail();
+        $this->assertSame(
+            $sharedKey.' - Plaza no docente compartida',
+            $convocatoria->titulo,
+        );
+        $this->assertSame('Plaza no docente compartida', $convocatoria->detalles_especificos['descripcion_plaza']);
+        $this->assertSame('18000.00', $convocatoria->salario);
+
+        Convocatoria::query()->where('titulo', 'Convocatoria docente activa')->delete();
+
+        $this->actingAs($administrator)
+            ->post(route('admin.convocatorias.store'), [
+                'tipo_concurso' => 'Abierta',
+                'tipo_personal' => 'Docente',
+                'numero_convocatoria' => 'DOC-2026-001',
+                'lugar' => 'Matamoros, Tamaulipas',
+                'fecha_publicacion' => today()->toDateString(),
+                'detalles' => [
+                    'clave_presupuestal' => $sharedKey,
+                    'documentacion_obligatoria' => 'Documentación requerida de prueba.',
+                ],
+            ])
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $teachingConvocatoria = Convocatoria::query()
+            ->where('tipo_personal', 'Docente')
+            ->firstOrFail();
+        $this->assertSame(
+            $sharedKey.' - Plaza docente compartida',
+            $teachingConvocatoria->titulo,
+        );
+        $this->assertSame($sharedKey, $teachingConvocatoria->detalles_especificos['clave_presupuestal']);
+        $this->assertSame('30000.00', $teachingConvocatoria->salario);
+    }
+
+    public function test_non_docente_creation_uses_publication_date_for_automatic_schedule(): void
+    {
+        $this->travelTo('2026-12-01 12:00:00');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
         $data['tipo_personal'] = 'No docente';
@@ -82,9 +376,11 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $this->actingAs($admin)
             ->post(route('admin.convocatorias.store'), $data)
-            ->assertSessionHasErrors('fecha_fin');
+            ->assertRedirect(route('admin.convocatorias.index'));
 
-        $this->assertDatabaseCount('convocatorias', 0);
+        $convocatoria = Convocatoria::query()->firstOrFail();
+        $this->assertSame('2026-12-01', $convocatoria->fecha_inicio->toDateString());
+        $this->assertSame('2026-12-15', $convocatoria->fecha_fin->toDateString());
     }
 
     public function test_reviewer_visibility_period_uses_sixty_natural_days_from_publication(): void
@@ -189,7 +485,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->get(route('convocatorias.show', $convocatoria))
             ->assertOk()
             ->assertSee($convocatoria->titulo)
-            ->assertSee('Convocatoria Docente N°')
+            ->assertSee('title="Vista previa en PDF de convocatoria abierta"', false)
             ->assertSee('Las cuentas de dictaminador y administrador no pueden presentar postulaciones.')
             ->assertDontSee('Postularme');
     }
@@ -208,7 +504,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->get(route('convocatorias.show', $convocatoria))
             ->assertOk()
             ->assertSee($convocatoria->titulo)
-            ->assertSee('Convocatoria Docente N°')
+            ->assertSee('title="Vista previa en PDF de convocatoria abierta"', false)
             ->assertSee('Las cuentas de dictaminador y administrador no pueden presentar postulaciones.')
             ->assertDontSee('Postularme');
     }
@@ -248,7 +544,9 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertSame($admin->id, $convocatoria->created_by);
         $this->assertSame('Abierta', $convocatoria->tipo_concurso);
         $this->assertSame('Docente', $convocatoria->tipo_personal);
-        $this->assertSame($this->convocatoriaData()['detalles'], $convocatoria->detalles_especificos);
+        $this->assertSame(['E3617'], $convocatoria->detalles_especificos['plazas_seleccionadas']);
+        $this->assertSame(1, $convocatoria->detalles_especificos['plazas_disponibles']);
+        $this->assertSame(Convocatoria::EVALUATION_TESTS, $convocatoria->detalles_especificos['pruebas_evaluacion']);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'convocatoria.created',
             'actor_id' => $admin->id,
@@ -256,16 +554,16 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $editResponse = $this->get(route('admin.convocatorias.edit', $convocatoria))
             ->assertOk()
+            ->assertSee('name="titulo"', false)
             ->assertSee('Bases para concurso docente abierto')
-            ->assertSee('Una convocatoria corresponde a un solo perfil de puesto y sus condiciones.')
-            ->assertSee('Indica cuántas vacantes comparten este mismo perfil y condiciones.');
-        $this->assertSame(
-            1,
-            preg_match(
-                '/<input type="radio" name="detalles\[plazas_seleccionadas\]\[\]" value="E3617"\s+checked\b/',
-                (string) $editResponse->getContent(),
-            ),
-        );
+            ->assertSee('Cada convocatoria corresponde a una sola clave presupuestal.')
+            ->assertSee('name="requisitos_especificos"', false)
+            ->assertSee('Clave presupuestal de la plaza')
+            ->assertDontSee('Lista de plazas a seleccionar')
+            ->assertDontSee('Plazas disponibles')
+            ->assertDontSee('Fecha de evaluación')
+            ->assertDontSee('Hora de evaluación')
+            ->assertDontSee('Lugar de evaluación');
 
         $this->put(route('admin.convocatorias.update', $convocatoria), [
             ...$this->convocatoriaData(),
@@ -290,6 +588,24 @@ class DictaminadorWorkspaceTest extends TestCase
             'event' => 'convocatoria.deleted',
             'actor_id' => $admin->id,
         ]);
+    }
+
+    public function test_updating_convocatoria_preserves_its_saved_position_capacity(): void
+    {
+        $convocatoria = $this->createConvocatoria([
+            'detalles_especificos' => [
+                ...$this->convocatoriaData()['detalles'],
+                'plazas_seleccionadas' => ['E3617'],
+                'plazas_disponibles' => 3,
+            ],
+        ]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)
+            ->put(route('admin.convocatorias.update', $convocatoria), $this->convocatoriaData())
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $this->assertSame(3, $convocatoria->refresh()->detalles_especificos['plazas_disponibles']);
     }
 
     public function test_convocatoria_form_and_validation_use_fixed_personnel_and_contest_options(): void
@@ -318,7 +634,12 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertSee('aria-label="Cambiar tipo de convocatoria"', false)
             ->assertSee('Disciplina del área de conocimiento')
             ->assertSee('Perfil académico')
-            ->assertSee('Documentación obligatoria');
+            ->assertSee('Documentación obligatoria')
+            ->assertDontSee('Lista de plazas a seleccionar')
+            ->assertDontSee('Plazas disponibles')
+            ->assertDontSee('Fecha de evaluación')
+            ->assertDontSee('Hora de evaluación')
+            ->assertDontSee('Lugar de evaluación');
 
         foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
             $response = $this->actingAs($admin)
@@ -327,17 +648,31 @@ class DictaminadorWorkspaceTest extends TestCase
                     'tipo_concurso' => $tipoConcurso,
                 ]))
                 ->assertOk()
-                ->assertSee('Plazas docentes por jornada');
-
-            $this->assertSame(
-                18,
-                substr_count((string) $response->getContent(), 'name="detalles[plazas_seleccionadas][]"'),
-            );
-
-            foreach (self::EXPECTED_TEACHING_POSITION_CODES as $code) {
-                $response->assertSee('value="'.$code.'"', false);
-            }
+                ->assertSee('data-plaza-catalog-key', false)
+                ->assertDontSee('name="detalles[plazas_seleccionadas][]"', false)
+                ->assertDontSee('Plazas disponibles');
         }
+
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create', [
+                'tipo_personal' => 'No docente',
+                'tipo_concurso' => 'Cerrada',
+            ]))
+            ->assertOk()
+            ->assertSee('name="detalles[horas]"', false)
+            ->assertDontSee('Localidad del instituto')
+            ->assertDontSee('name="detalles[fecha_fin_vigencia]"', false)
+            ->assertDontSee('name="detalles[fecha_limite_dictamenes]"', false)
+            ->assertSee('name="fecha_publicacion"', false)
+            ->assertSee('Fecha límite de dictámenes y trámites');
+
+        $openResponse = $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create', [
+                'tipo_personal' => 'Docente',
+                'tipo_concurso' => 'Abierta',
+            ]))
+            ->assertOk();
+        $openResponse->assertSee('Todas las pruebas de evaluación institucionales se incluirán automáticamente.');
 
         $this->actingAs($admin)
             ->get(route('admin.convocatorias.create', ['tipo_personal' => 'Docente']))
@@ -351,6 +686,102 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertSessionHasErrors('tipo_personal');
 
         $this->assertDatabaseCount('convocatorias', 0);
+    }
+
+    public function test_every_convocatoria_form_suggests_available_budget_keys(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach (['Docente', 'No docente'] as $tipoPersonal) {
+            foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
+                $response = $this->actingAs($admin)
+                    ->get(route('admin.convocatorias.create', [
+                        'tipo_personal' => $tipoPersonal,
+                        'tipo_concurso' => $tipoConcurso,
+                    ]))
+                    ->assertOk();
+                preg_match_all(
+                    '/<input\b[^>]*data-plaza-catalog-key[^>]*>/',
+                    (string) $response->getContent(),
+                    $budgetKeyInputs,
+                );
+
+                $this->assertCount(4, $budgetKeyInputs[0]);
+                $this->assertSame(
+                    4,
+                    substr_count((string) $response->getContent(), 'data-plaza-suggestions-panel'),
+                );
+                $this->assertStringNotContainsString('<datalist', (string) $response->getContent());
+                foreach ($budgetKeyInputs[0] as $input) {
+                    $this->assertStringContainsString('data-plaza-suggestions', $input);
+                    $this->assertStringNotContainsString('list=', $input);
+                    $this->assertMatchesRegularExpression('/aria-controls="plaza-suggestions-[^"]+"/', $input);
+                }
+            }
+        }
+    }
+
+    public function test_convocatoria_creation_forms_hide_title_and_optional_additional_requirements(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach (['Docente', 'No docente'] as $tipoPersonal) {
+            foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
+                $this->actingAs($admin)
+                    ->get(route('admin.convocatorias.create', [
+                        'tipo_personal' => $tipoPersonal,
+                        'tipo_concurso' => $tipoConcurso,
+                    ]))
+                    ->assertOk()
+                    ->assertDontSee('name="titulo"', false)
+                    ->assertSee('name="numero_convocatoria"', false)
+                    ->assertSee('name="lugar"', false)
+                    ->assertSee('name="fecha_publicacion"', false)
+                    ->assertSeeInOrder([
+                        'name="numero_convocatoria"',
+                        'name="lugar"',
+                        'name="fecha_publicacion"',
+                    ], false)
+                    ->assertSee('value="Instituto Tecnológico de Matamoros"', false)
+                    ->assertDontSee('Localidad del instituto')
+                    ->assertDontSee('name="detalles[fecha_fin_vigencia]"', false)
+                    ->assertDontSee('name="detalles[fecha_limite_dictamenes]"', false)
+                    ->assertDontSee('Información o requisitos adicionales')
+                    ->assertDontSee('name="requisitos_especificos"', false);
+            }
+        }
+    }
+
+    public function test_closed_convocatoria_forms_hide_removed_fields(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.create', [
+                'tipo_personal' => 'Docente',
+                'tipo_concurso' => 'Cerrada',
+            ]))
+            ->assertOk()
+            ->assertDontSee('Procesos disponibles para las personas aspirantes')
+            ->assertDontSee('Categoría actual')
+            ->assertDontSee('Categoría aspirada')
+            ->assertDontSee('name="detalles[procesos_cerrados][]"', false)
+            ->assertDontSee('id="detalles_categoria_actual"', false)
+            ->assertDontSee('id="detalles_categoria_aspirada"', false)
+            ->assertDontSee('name="detalles[antiguedad_minima_meses]"', false)
+            ->assertDontSee('name="detalles[constancias_merito]"', false)
+            ->assertDontSee('name="detalles[comision_dictaminadora]"', false)
+            ->assertDontSee('name="detalles[fecha_aplicacion_factores]"', false);
+
+        $closedNonTeachingResponse = $this->get(route('admin.convocatorias.create', [
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Cerrada',
+        ]))->assertOk();
+        $closedNonTeachingResponse
+            ->assertDontSee('Factor de aptitud')
+            ->assertDontSee('Factor de conocimientos')
+            ->assertDontSee('Factor de disciplina')
+            ->assertDontSee('Factor de puntualidad');
     }
 
     public function test_active_unexpired_convocatorias_reserve_plazas_when_creating_or_editing(): void
@@ -368,6 +799,7 @@ class DictaminadorWorkspaceTest extends TestCase
             'detalles_especificos' => [
                 ...$this->convocatoriaData()['detalles'],
                 'plazas_seleccionadas' => ['E3717'],
+                'clave_presupuestal' => 'E3717',
             ],
         ]);
 
@@ -377,45 +809,41 @@ class DictaminadorWorkspaceTest extends TestCase
                 'tipo_concurso' => 'Abierta',
             ]))
             ->assertOk()
-            ->assertSee('value="E3617"', false)
-            ->assertSee('value="E3717"', false);
-        $this->assertSame(
-            1,
-            preg_match(
-                '/value="E3617"\s+disabled\b/',
-                (string) $createResponse->getContent(),
-            ),
-        );
+            ->assertSee('name="detalles[clave_presupuestal]"', false)
+            ->assertDontSee('name="detalles[plazas_seleccionadas][]"', false);
 
         $editResponse = $this->get(route('admin.convocatorias.edit', $convocatoria))
             ->assertOk()
-            ->assertSee('aria-label="Volver a convocatorias"', false);
-        $this->assertSame(
-            1,
-            preg_match(
-                '/<input[^>]*value="E3617"\s+disabled\b/',
-                (string) $editResponse->getContent(),
-            ),
-        );
-        $this->assertSame(
-            1,
-            preg_match(
-                '/<input[^>]*value="E3717"\s+checked\b/',
-                (string) $editResponse->getContent(),
-            ),
-        );
+            ->assertSee('aria-label="Volver a convocatorias"', false)
+            ->assertSee('value="E3717"', false);
 
         $data = $this->convocatoriaData();
-        $data['detalles']['plazas_seleccionadas'] = ['E3617'];
 
         $this->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors([
-                'detalles.plazas_seleccionadas.0' => 'La plaza seleccionada (E3617) ya está asignada a otra convocatoria vigente.',
+                'detalles.clave_presupuestal' => 'La clave presupuestal ya está asignada a otra convocatoria activa o pertenece a una cuenta registrada.',
+                'detalles.plazas_seleccionadas.0' => 'La plaza identificada por la clave presupuestal (E3617) ya está asignada o está ocupada.',
             ]);
 
         $this->put(route('admin.convocatorias.update', $convocatoria), $data)
             ->assertSessionHasErrors([
-                'detalles.plazas_seleccionadas.0' => 'La plaza seleccionada (E3617) ya está asignada a otra convocatoria vigente.',
+                'detalles.clave_presupuestal' => 'La clave presupuestal ya está asignada a otra convocatoria activa o pertenece a una cuenta registrada.',
+                'detalles.plazas_seleccionadas.0' => 'La plaza identificada por la clave presupuestal (E3617) ya está asignada o está ocupada.',
+            ]);
+
+        $closedData = $this->convocatoriaData();
+        $closedData['tipo_concurso'] = 'Cerrada';
+        $closedData['numero_convocatoria'] = 'DOC-CLOSED-001';
+        $closedData['detalles'] = [
+            'clave_presupuestal' => 'E3617',
+            'descripcion_plaza' => 'Profesor de tiempo completo',
+            'salario' => '22000.00',
+            'horas' => '40',
+        ];
+        $this->post(route('admin.convocatorias.store'), $closedData)
+            ->assertSessionHasErrors([
+                'detalles.clave_presupuestal' => 'La clave presupuestal ya está asignada a otra convocatoria activa o pertenece a una cuenta registrada.',
+                'detalles.plazas_seleccionadas.0' => 'La plaza identificada por la clave presupuestal (E3617) ya está asignada o está ocupada.',
             ]);
 
         $this->assertDatabaseCount('convocatorias', 2);
@@ -451,7 +879,7 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertRedirect(route('admin.convocatorias.index'));
 
         $this->assertDatabaseHas('convocatorias', [
-            'titulo' => 'Convocatoria de prueba',
+            'titulo' => '14 OX E3617 00.0 XXXXXX - Profesor de carrera en Matemáticas',
             'estatus' => 'Activa',
         ]);
         $this->assertDatabaseCount('convocatorias', 3);
@@ -463,6 +891,7 @@ class DictaminadorWorkspaceTest extends TestCase
         string $tipoConcurso,
         array $details,
     ): void {
+        $this->travelTo('2026-12-01 12:00:00');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $this->actingAs($admin)
@@ -478,15 +907,26 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $this->assertSame($tipoPersonal, $convocatoria->tipo_personal);
         $this->assertSame($tipoConcurso, $convocatoria->tipo_concurso);
-        $this->assertSame($details, $convocatoria->detalles_especificos);
+        $this->assertSame('DOC-TEST-001', $convocatoria->numero_convocatoria);
+        $this->assertSame('DOC-TEST-001', $convocatoria->detalles_especificos['numero_convocatoria']);
+        $this->assertSame('2026-12-01', $convocatoria->fecha_publicacion->toDateString());
+        $this->assertSame('2026-12-01', $convocatoria->detalles_especificos['fecha_recepcion_inicio']);
+        $this->assertSame('2026-12-15', $convocatoria->detalles_especificos['fecha_recepcion_fin']);
+        $this->assertSame('2027-01-30', $convocatoria->detalles_especificos['fecha_limite_dictamenes']);
+        $this->assertSame(
+            $details['clave_presupuestal'].' - '.$details['descripcion_plaza'],
+            $convocatoria->titulo,
+        );
+        $this->assertSame(1, $convocatoria->detalles_especificos['plazas_disponibles']);
+        if ($tipoPersonal === 'Docente') {
+            $positionCode = $tipoConcurso === 'Abierta' ? 'E3617' : 'E3815';
+            $this->assertSame([$positionCode], $convocatoria->detalles_especificos['plazas_seleccionadas']);
+        }
         $this->assertSame(
             $details['categoria_nivel'] ?? $details['categoria_aspirada'] ?? $details['categoria_vacante'],
             $convocatoria->categoria_nivel,
         );
-        $this->assertSame(
-            (string) ($details['plazas_disponibles'] ?? 'No especificada'),
-            $convocatoria->plaza_disponible,
-        );
+        $this->assertSame('1', $convocatoria->plaza_disponible);
         $this->assertSame(
             match ([$tipoPersonal, $tipoConcurso]) {
                 ['Docente', 'Abierta'] => 'Días: '.$details['jornada_dias'].'; horario: '.$details['horario_laboral'],
@@ -495,6 +935,140 @@ class DictaminadorWorkspaceTest extends TestCase
             },
             $convocatoria->jornada_horario,
         );
+    }
+
+    public function test_creating_convocatoria_uses_canonical_values_from_the_selected_catalog_key(): void
+    {
+        CatalogoPlaza::query()->create([
+            'clave_presupuestal' => 'E3617',
+            'categoria' => 'Profesor Asociado',
+            'descripcion_plaza' => 'Profesor de matemáticas',
+            'horas_plaza' => '30',
+            'dias_trabajo' => 'Lunes a viernes',
+            'horario_labores' => '08:00 a 14:00',
+            'area_conocimiento' => 'Ciencias exactas',
+            'disciplina_area_conocimiento' => 'Matemáticas',
+            'asignaturas' => ['Álgebra', 'Cálculo'],
+        ]);
+        CatalogoSalario::query()->create([
+            'clave_presupuestal' => 'E3617',
+            'sueldo_mensual' => '28500.75',
+        ]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        $data['detalles']['clave_presupuestal'] = 'e3617';
+        $data['detalles']['descripcion_plaza'] = 'Descripción manipulada';
+        $data['detalles']['categoria_nivel'] = 'Categoría manipulada';
+        $data['detalles']['horas'] = '1';
+        $data['detalles']['salario'] = '1.00';
+        $data['detalles']['asignaturas'] = ['Materia manipulada'];
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->firstOrFail();
+        $this->assertSame('E3617', $convocatoria->detalles_especificos['clave_presupuestal']);
+        $this->assertSame('Profesor de matemáticas', $convocatoria->detalles_especificos['descripcion_plaza']);
+        $this->assertSame('Profesor Asociado', $convocatoria->detalles_especificos['categoria_nivel']);
+        $this->assertSame('30', $convocatoria->detalles_especificos['horas']);
+        $this->assertSame(['Álgebra', 'Cálculo'], $convocatoria->detalles_especificos['asignaturas']);
+        $this->assertSame('28500.75', $convocatoria->salario);
+    }
+
+    public function test_closed_convocatoria_keeps_catalog_fields_editable_after_lookup(): void
+    {
+        $this->travelTo('2026-12-01 12:00:00');
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => 'ND-901',
+            'categoria' => 'Nivel de catálogo',
+            'descripcion_plaza' => 'Descripción de catálogo',
+            'grupo_puesto' => 'Grupo de catálogo',
+            'horas_plaza' => '40',
+        ]);
+        CatalogoSalario::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => 'ND-901',
+            'sueldo_mensual' => '28500.75',
+        ]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        $data['tipo_personal'] = 'No docente';
+        $data['tipo_concurso'] = 'Cerrada';
+        $data['numero_convocatoria'] = 'ND-CLOSED-901';
+        $data['detalles'] = [
+            'clave_presupuestal' => 'ND-901',
+            'descripcion_plaza' => 'Descripción editada',
+            'grupo_puesto' => 'Grupo editado',
+            'categoria_vacante' => 'Nivel editado',
+            'salario' => '14000.00',
+            'horas' => '32',
+        ];
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->firstOrFail();
+        $this->assertSame('Descripción editada', $convocatoria->detalles_especificos['descripcion_plaza']);
+        $this->assertSame('Grupo editado', $convocatoria->detalles_especificos['grupo_puesto']);
+        $this->assertSame('Nivel editado', $convocatoria->detalles_especificos['categoria_vacante']);
+        $this->assertSame('32', $convocatoria->detalles_especificos['horas']);
+        $this->assertSame('2027-01-30', $convocatoria->detalles_especificos['fecha_fin_vigencia']);
+        $this->assertSame('2027-01-30', $convocatoria->detalles_especificos['fecha_limite_dictamenes']);
+        $this->assertSame('14000.00', $convocatoria->salario);
+    }
+
+    public function test_closed_docente_convocatoria_uses_catalog_category_and_all_default_processes(): void
+    {
+        CatalogoPlaza::query()->create([
+            'clave_presupuestal' => 'DOC-E3817-001',
+            'categoria' => 'Profesor Titular',
+            'descripcion_plaza' => 'Profesor de tiempo completo',
+        ]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        $data['tipo_concurso'] = 'Cerrada';
+        $data['numero_convocatoria'] = 'DOC-CLOSED-001';
+        $data['detalles'] = [
+            'clave_presupuestal' => 'DOC-E3817-001',
+            'descripcion_plaza' => 'Profesor de tiempo completo',
+            'salario' => '22000.00',
+            'horas' => '40',
+        ];
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->firstOrFail();
+        $this->assertSame('Profesor Titular', $convocatoria->categoria_nivel);
+        $this->assertSame('Profesor Titular', $convocatoria->detalles_especificos['categoria_aspirada']);
+        $this->assertSame(
+            array_keys(Convocatoria::CLOSED_PROCESS_TYPES),
+            $convocatoria->availableClosedProcesses(),
+        );
+        $this->assertArrayNotHasKey('categoria_actual', $convocatoria->detalles_especificos);
+    }
+
+    public function test_creating_convocatoria_rejects_a_budget_key_outside_the_current_catalog(): void
+    {
+        CatalogoPlaza::query()->create([
+            'clave_presupuestal' => 'PR-100',
+            'descripcion_plaza' => 'Profesor de matemáticas',
+        ]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        $data['detalles']['clave_presupuestal'] = 'E3817';
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertSessionHasErrors([
+                'detalles.clave_presupuestal' => 'Selecciona una clave presupuestal existente en el catálogo vigente.',
+            ]);
+
+        $this->assertDatabaseCount('convocatorias', 0);
     }
 
     public function test_convocatoria_requires_the_selected_variants_details(): void
@@ -546,82 +1120,46 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertSame('Arte, Arquitectura y Diseño', $convocatoria->detalles_especificos['area_conocimiento']);
     }
 
-    public function test_docente_convocatoria_requires_at_least_one_selected_plaza(): void
+    public function test_docente_convocatoria_requires_a_budget_key(): void
     {
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
-        unset($data['detalles']['plazas_seleccionadas']);
+        unset($data['detalles']['clave_presupuestal']);
 
         $this->actingAs($admin)
             ->post(route('admin.convocatorias.store'), $data)
-            ->assertSessionHasErrors('detalles.plazas_seleccionadas');
+            ->assertSessionHasErrors('detalles.clave_presupuestal');
 
         $this->assertDatabaseCount('convocatorias', 0);
     }
 
-    #[DataProvider('invalidTeachingPositionSelections')]
-    public function test_docente_convocatoria_rejects_invalid_or_duplicate_selected_plazas(
-        array $selectedPlazas,
-        string $errorKey,
-    ): void {
+    public function test_docente_convocatoria_rejects_a_budget_key_without_a_known_position_code(): void
+    {
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $data = $this->convocatoriaData();
-        $data['detalles']['plazas_seleccionadas'] = $selectedPlazas;
+        $data['detalles']['clave_presupuestal'] = 'E9999';
 
         $this->actingAs($admin)
             ->post(route('admin.convocatorias.store'), $data)
-            ->assertSessionHasErrors($errorKey);
-
-        $this->assertDatabaseCount('convocatorias', 0);
-    }
-
-    /**
-     * @return array<string, array{list<string>, string}>
-     */
-    public static function invalidTeachingPositionSelections(): array
-    {
-        return [
-            'unknown code' => [['E9999'], 'detalles.plazas_seleccionadas.0'],
-            'duplicate code' => [['E3617', 'E3617'], 'detalles.plazas_seleccionadas.1'],
-        ];
-    }
-
-    public function test_docente_convocatoria_rejects_multiple_profiles_for_open_and_closed_types(): void
-    {
-        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
-        $expectedMessage = 'Cada convocatoria corresponde a un solo perfil de puesto y sus condiciones. Crea una convocatoria distinta para cada perfil o condición diferente.';
-
-        foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
-            $data = $this->convocatoriaData();
-            $data['tipo_concurso'] = $tipoConcurso;
-
-            if ($tipoConcurso === 'Cerrada') {
-                $data['detalles'] = self::convocatoriaVariants()['docente cerrada'][2];
-            }
-
-            $data['detalles']['plazas_seleccionadas'] = ['E3617', 'E3817'];
-
-            $this->actingAs($admin)
-                ->post(route('admin.convocatorias.store'), $data)
-                ->assertSessionHasErrors([
-                    'detalles.plazas_seleccionadas' => $expectedMessage,
-                ]);
-        }
-
-        $convocatoria = $this->createConvocatoria([
-            'detalles_especificos' => $this->convocatoriaData()['detalles'],
-        ]);
-        $updateData = $this->convocatoriaData();
-        $updateData['detalles']['plazas_seleccionadas'] = ['E3617', 'E3817'];
-
-        $this->actingAs($admin)
-            ->put(route('admin.convocatorias.update', $convocatoria), $updateData)
             ->assertSessionHasErrors([
-                'detalles.plazas_seleccionadas' => $expectedMessage,
+                'detalles.clave_presupuestal' => 'La clave presupuestal debe identificar una plaza docente válida del catálogo.',
             ]);
 
-        $this->assertSame(['E3617'], $convocatoria->refresh()->detalles_especificos['plazas_seleccionadas']);
-        $this->assertDatabaseCount('convocatorias', 1);
+        $this->assertDatabaseCount('convocatorias', 0);
+    }
+
+    public function test_docente_position_selection_is_derived_from_the_budget_key(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $data = $this->convocatoriaData();
+        $data['detalles']['plazas_seleccionadas'] = ['E3817'];
+
+        $this->actingAs($admin)
+            ->post(route('admin.convocatorias.store'), $data)
+            ->assertRedirect(route('admin.convocatorias.index'));
+
+        $convocatoria = Convocatoria::query()->firstOrFail();
+        $this->assertSame(['E3617'], $convocatoria->detalles_especificos['plazas_seleccionadas']);
     }
 
     public function test_non_docente_convocatoria_rejects_docente_plazas(): void
@@ -632,7 +1170,8 @@ class DictaminadorWorkspaceTest extends TestCase
         $data['detalles'] = [
             'grupo_puesto' => 'Técnico especializado',
             'categoria_nivel' => 'Nivel 5',
-            'plazas_disponibles' => 1,
+            'clave_presupuestal' => 'ND-001',
+            'descripcion_plaza' => 'Técnico especializado en sistemas',
             'salario' => '15000.00',
             'jornada_horario' => 'Matutino',
             'adscripcion' => 'Departamento de Sistemas',
@@ -645,63 +1184,6 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->actingAs($admin)
             ->post(route('admin.convocatorias.store'), $data)
             ->assertSessionHasErrors('detalles');
-
-        $this->assertDatabaseCount('convocatorias', 0);
-    }
-
-    public function test_closed_convocatorias_reject_insufficient_seniority(): void
-    {
-        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
-        $closedCases = [
-            [
-                'Docente',
-                [
-                    'numero_convocatoria' => 'DOC-TEST-003',
-                    'lugar_emision' => 'Matamoros, Tamaulipas',
-                    'fecha_emision' => today()->toDateString(),
-                    'instituto' => 'Instituto Tecnológico de Matamoros',
-                    'procesos_cerrados' => ['promocion'],
-                    'categoria_actual' => 'Profesor Asociado',
-                    'categoria_aspirada' => 'Profesor Titular',
-                    'plazas_seleccionadas' => ['E3617'],
-                    'plazas_disponibles' => 1,
-                    'clave_presupuestal' => 'E3617',
-                    'descripcion_plaza' => 'Profesor Titular',
-                    'salario' => '22000.00',
-                    'horas' => '40',
-                    'fecha_evaluacion' => today()->addDays(40)->toDateString(),
-                    'hora_evaluacion' => '09:00',
-                    'lugar_evaluacion' => 'Sala de juntas',
-                    'antiguedad_minima_meses' => 11,
-                    'constancias_merito' => 'Constancias de desempeño.',
-                    'comision_dictaminadora' => 'Comisión académica institucional',
-                ],
-            ],
-            [
-                'No docente',
-                [
-                    'grupo_puesto' => 'Administrativo',
-                    'categoria_vacante' => 'Nivel 4',
-                    'fecha_aplicacion_factores' => today()->addDays(30)->toDateString(),
-                    'antiguedad_minima_meses' => 5,
-                    'factor_aptitud' => 'Evaluación de aptitud.',
-                    'factor_conocimientos' => 'Examen de conocimientos.',
-                    'factor_disciplina' => 'Historial disciplinario.',
-                    'factor_puntualidad' => 'Registro de puntualidad.',
-                ],
-            ],
-        ];
-
-        foreach ($closedCases as [$tipoPersonal, $details]) {
-            $this->actingAs($admin)
-                ->post(route('admin.convocatorias.store'), [
-                    ...$this->convocatoriaData(),
-                    'tipo_personal' => $tipoPersonal,
-                    'tipo_concurso' => 'Cerrada',
-                    'detalles' => $details,
-                ])
-                ->assertSessionHasErrors('detalles.antiguedad_minima_meses');
-        }
 
         $this->assertDatabaseCount('convocatorias', 0);
     }
@@ -1858,20 +2340,17 @@ class DictaminadorWorkspaceTest extends TestCase
             'titulo' => 'Convocatoria de prueba',
             'tipo_concurso' => 'Abierta',
             'tipo_personal' => 'Docente',
+            'numero_convocatoria' => 'DOC-TEST-001',
+            'lugar' => 'Instituto Tecnológico de Matamoros',
+            'fecha_publicacion' => today()->toDateString(),
             'fecha_inicio' => today()->toDateString(),
             'fecha_fin' => today()->addWeekdays(10)->toDateString(),
             'estatus' => 'Activa',
             'requisitos_especificos' => 'Título profesional.',
             'detalles' => [
-                'numero_convocatoria' => 'DOC-TEST-001',
-                'lugar_emision' => 'Matamoros, Tamaulipas',
-                'fecha_emision' => today()->toDateString(),
-                'instituto' => 'Instituto Tecnológico de Matamoros',
                 'clave_presupuestal' => '14 OX E3617 00.0 XXXXXX',
                 'descripcion_plaza' => 'Profesor de carrera en Matemáticas',
                 'categoria_nivel' => 'Profesor Asociado',
-                'plazas_seleccionadas' => ['E3617'],
-                'plazas_disponibles' => 2,
                 'horas' => '20',
                 'jornada_dias' => 'Lunes a viernes',
                 'horario_laboral' => '08:00 a 16:00',
@@ -1883,10 +2362,6 @@ class DictaminadorWorkspaceTest extends TestCase
                 'departamento_adscripcion' => 'Ciencias Básicas',
                 'perfil_academico' => 'Maestría en Matemáticas.',
                 'requisitos_reglamentarios' => 'Cumplir la normativa institucional vigente.',
-                'fecha_evaluacion' => today()->addDays(20)->toDateString(),
-                'hora_evaluacion' => '09:00',
-                'lugar_evaluacion' => 'Sala de juntas',
-                'pruebas_evaluacion' => ['Interrogatorio sobre la materia'],
                 'documentacion_obligatoria' => 'Título y cédula profesional.',
             ],
         ];
@@ -1902,15 +2377,9 @@ class DictaminadorWorkspaceTest extends TestCase
                 'Docente',
                 'Abierta',
                 [
-                    'numero_convocatoria' => 'DOC-TEST-001',
-                    'lugar_emision' => 'Matamoros, Tamaulipas',
-                    'fecha_emision' => today()->toDateString(),
-                    'instituto' => 'Instituto Tecnológico de Matamoros',
                     'clave_presupuestal' => '14 OX E3617 00.0 XXXXXX',
                     'descripcion_plaza' => 'Profesor de carrera en Matemáticas',
                     'categoria_nivel' => 'Profesor Asociado',
-                    'plazas_seleccionadas' => ['E3617'],
-                    'plazas_disponibles' => 2,
                     'horas' => '20',
                     'jornada_dias' => 'Lunes a viernes',
                     'horario_laboral' => '08:00 a 16:00',
@@ -1922,9 +2391,6 @@ class DictaminadorWorkspaceTest extends TestCase
                     'departamento_adscripcion' => 'Ciencias Básicas',
                     'perfil_academico' => 'Maestría en Matemáticas.',
                     'requisitos_reglamentarios' => 'Cumplir la normativa institucional vigente.',
-                    'fecha_evaluacion' => today()->addDays(20)->toDateString(),
-                    'hora_evaluacion' => '09:00',
-                    'lugar_evaluacion' => 'Sala de juntas',
                     'pruebas_evaluacion' => ['Interrogatorio sobre la materia'],
                     'documentacion_obligatoria' => 'Título y cédula profesional.',
                 ],
@@ -1933,25 +2399,15 @@ class DictaminadorWorkspaceTest extends TestCase
                 'Docente',
                 'Cerrada',
                 [
-                    'numero_convocatoria' => 'DOC-TEST-002',
-                    'lugar_emision' => 'Matamoros, Tamaulipas',
-                    'fecha_emision' => today()->toDateString(),
-                    'instituto' => 'Instituto Tecnológico de Matamoros',
                     'procesos_cerrados' => ['promocion', 'compactacion'],
                     'categoria_actual' => 'Profesor Asociado',
                     'categoria_aspirada' => 'Profesor Titular',
-                    'plazas_seleccionadas' => ['E3815'],
-                    'plazas_disponibles' => 1,
                     'clave_presupuestal' => 'E3815',
                     'descripcion_plaza' => 'Profesor Titular de tiempo completo',
                     'salario' => '22000.00',
                     'horas' => '40',
-                    'fecha_evaluacion' => today()->addDays(40)->toDateString(),
-                    'hora_evaluacion' => '09:00',
-                    'lugar_evaluacion' => 'Sala de juntas',
-                    'antiguedad_minima_meses' => 12,
-                    'constancias_merito' => 'Constancias de desempeño.',
-                    'comision_dictaminadora' => 'Comisión académica institucional',
+                    'fecha_fin_vigencia' => today()->addDays(60)->toDateString(),
+                    'fecha_limite_dictamenes' => today()->addDays(60)->toDateString(),
                 ],
             ],
             'no docente abierta' => [
@@ -1960,7 +2416,8 @@ class DictaminadorWorkspaceTest extends TestCase
                 [
                     'grupo_puesto' => 'Técnico especializado',
                     'categoria_nivel' => 'Nivel 5',
-                    'plazas_disponibles' => 1,
+                    'clave_presupuestal' => 'ND-001',
+                    'descripcion_plaza' => 'Técnico especializado en sistemas',
                     'salario' => '15000.00',
                     'jornada_horario' => 'Matutino',
                     'adscripcion' => 'Departamento de Sistemas',
@@ -1975,8 +2432,12 @@ class DictaminadorWorkspaceTest extends TestCase
                 [
                     'grupo_puesto' => 'Administrativo',
                     'categoria_vacante' => 'Nivel 4',
-                    'fecha_aplicacion_factores' => today()->addDays(30)->toDateString(),
-                    'antiguedad_minima_meses' => 6,
+                    'clave_presupuestal' => 'ND-002',
+                    'descripcion_plaza' => 'Puesto administrativo',
+                    'salario' => '12000.00',
+                    'horas' => '40',
+                    'fecha_fin_vigencia' => today()->addDays(60)->toDateString(),
+                    'fecha_limite_dictamenes' => today()->addDays(60)->toDateString(),
                     'factor_aptitud' => 'Evaluación de aptitud.',
                     'factor_conocimientos' => 'Examen de conocimientos.',
                     'factor_disciplina' => 'Historial disciplinario.',

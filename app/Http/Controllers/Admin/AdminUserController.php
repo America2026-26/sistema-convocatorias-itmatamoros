@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\CatalogoPlaza;
 use App\Models\Convocatoria;
 use App\Models\User;
+use App\Services\TeachingPlazaAvailability;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -27,17 +30,21 @@ class AdminUserController extends Controller
         ]);
     }
 
-    public function create(): View
+    public function create(TeachingPlazaAvailability $plazaAvailability): View
     {
         return view('admin.users.create', [
             'roles' => User::MANAGED_ROLES,
             'applicantTypes' => User::APPLICANT_TYPES,
+            'teachingPositionOptions' => $plazaAvailability->teachingPositionOptions(),
+            'nonTeachingPlazas' => $this->nonTeachingPlazas(),
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
-    {
-        $data = $this->validatedData($request);
+    public function store(
+        Request $request,
+        TeachingPlazaAvailability $plazaAvailability,
+    ): RedirectResponse {
+        $data = $this->validatedData($request, $plazaAvailability);
         $actor = $request->user();
 
         $user = DB::transaction(function () use ($data, $actor): User {
@@ -59,7 +66,7 @@ class AdminUserController extends Controller
             ->with('status', "La cuenta de {$user->name} fue creada.");
     }
 
-    public function edit(User $user): View
+    public function edit(User $user, TeachingPlazaAvailability $plazaAvailability): View
     {
         abort_unless(in_array($user->role, User::ROLES, true), 404);
 
@@ -69,12 +76,17 @@ class AdminUserController extends Controller
                 ? User::ROLES
                 : User::MANAGED_ROLES,
             'applicantTypes' => User::APPLICANT_TYPES,
+            'teachingPositionOptions' => $this->teachingPositionOptions($plazaAvailability, $user),
+            'nonTeachingPlazas' => $this->nonTeachingPlazas($user),
         ]);
     }
 
-    public function update(Request $request, User $user): RedirectResponse
-    {
-        $data = $this->validatedData($request, $user);
+    public function update(
+        Request $request,
+        User $user,
+        TeachingPlazaAvailability $plazaAvailability,
+    ): RedirectResponse {
+        $data = $this->validatedData($request, $plazaAvailability, $user);
         $actor = $request->user();
         $updatedName = $this->fullName($data);
 
@@ -149,13 +161,26 @@ class AdminUserController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function validatedData(Request $request, ?User $user = null): array
-    {
+    private function validatedData(
+        Request $request,
+        TeachingPlazaAvailability $plazaAvailability,
+        ?User $user = null,
+    ): array {
         $request->merge([
             'email' => Str::lower((string) $request->input('email')),
             'curp' => filled($request->input('curp')) ? Str::upper((string) $request->input('curp')) : null,
             'rfc' => filled($request->input('rfc')) ? Str::upper((string) $request->input('rfc')) : null,
+            'plaza_jornada' => filled($request->input('plaza_jornada'))
+                ? Str::upper((string) $request->input('plaza_jornada'))
+                : null,
+            'clave_presupuestal' => filled($request->input('clave_presupuestal'))
+                ? Str::upper((string) $request->input('clave_presupuestal'))
+                : null,
         ]);
+        $teachingPositionOptions = $this->teachingPositionOptions($plazaAvailability, $user);
+        $nonTeachingBudgetKeys = $this->nonTeachingPlazas($user)
+            ->pluck('clave_presupuestal')
+            ->all();
 
         $data = $request->validate([
             'nombre' => ['required', 'string', 'max:100'],
@@ -187,7 +212,15 @@ class AdminUserController extends Controller
                 'exclude_unless:tipo_usuario,aspirante_docente',
                 'required',
                 'string',
-                Rule::in(array_keys(Convocatoria::TEACHING_POSITIONS)),
+                Rule::in(array_keys($teachingPositionOptions)),
+            ],
+            'clave_presupuestal' => [
+                'exclude_unless:role,'.User::ROLE_USER,
+                'exclude_unless:tipo_usuario,aspirante_no_docente',
+                'required',
+                'string',
+                'max:100',
+                Rule::in($nonTeachingBudgetKeys),
             ],
             'email' => [
                 'required',
@@ -202,23 +235,59 @@ class AdminUserController extends Controller
             'password' => [$user ? 'nullable' : 'required', 'string', 'min:8', 'confirmed'],
         ]);
 
-        if ($data['role'] === User::ROLE_USER && $data['tipo_usuario'] === 'aspirante_no_docente') {
-            $data['plaza_jornada'] = null;
+        $data['plaza_jornada'] = null;
+        $data['clave_presupuestal'] = null;
+
+        if ($data['role'] === User::ROLE_USER && $data['tipo_usuario'] === 'aspirante_docente') {
+            $data['plaza_jornada'] = $request->input('plaza_jornada');
+        } elseif ($data['role'] === User::ROLE_USER && $data['tipo_usuario'] === 'aspirante_no_docente') {
+            $data['clave_presupuestal'] = $request->input('clave_presupuestal');
         }
 
         return $data;
     }
 
     /**
-     * @param  array<string, mixed>  $data
+     * @return array<string, string>
      */
-    private function fullName(array $data): string
+    private function teachingPositionOptions(
+        TeachingPlazaAvailability $plazaAvailability,
+        ?User $user = null,
+    ): array {
+        $options = $plazaAvailability->teachingPositionOptions();
+
+        if (
+            $user?->plaza_jornada
+            && ! array_key_exists($user->plaza_jornada, $options)
+            && array_key_exists($user->plaza_jornada, Convocatoria::TEACHING_POSITIONS)
+        ) {
+            $options[$user->plaza_jornada] = Convocatoria::TEACHING_POSITIONS[$user->plaza_jornada];
+        }
+
+        return $options;
+    }
+
+    /**
+     * @return Collection<int, CatalogoPlaza>
+     */
+    private function nonTeachingPlazas(?User $user = null): Collection
     {
-        return trim(implode(' ', array_filter([
-            $data['nombre'] ?? null,
-            $data['apellido_paterno'] ?? null,
-            $data['apellido_materno'] ?? null,
-        ])));
+        $plazas = CatalogoPlaza::query()
+            ->where('tipo_personal', CatalogoPlaza::PERSONNEL_NON_TEACHING)
+            ->orderBy('clave_presupuestal')
+            ->get(['id', 'clave_presupuestal', 'descripcion_plaza']);
+
+        if (
+            $user?->clave_presupuestal
+            && ! $plazas->contains('clave_presupuestal', $user->clave_presupuestal)
+        ) {
+            $plazas->push(new CatalogoPlaza([
+                'clave_presupuestal' => $user->clave_presupuestal,
+                'descripcion_plaza' => 'Clave presupuestal previamente asignada',
+            ]));
+        }
+
+        return $plazas;
     }
 
     /**
@@ -236,8 +305,21 @@ class AdminUserController extends Controller
             'rfc',
             'tipo_usuario',
             'plaza_jornada',
+            'clave_presupuestal',
             'role',
             'sexo',
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function fullName(array $data): string
+    {
+        return trim(implode(' ', array_filter([
+            $data['nombre'] ?? null,
+            $data['apellido_paterno'] ?? null,
+            $data['apellido_materno'] ?? null,
+        ])));
     }
 }

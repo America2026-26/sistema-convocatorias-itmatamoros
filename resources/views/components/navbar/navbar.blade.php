@@ -223,6 +223,11 @@
                             <span class="max-w-[12rem] truncate text-xs text-white/80">
                                 {{ auth()->user()->name }}
                             </span>
+                            @if (filled(auth()->user()->clave_presupuestal))
+                                <span class="shrink-0 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white">
+                                    Clave {{ auth()->user()->clave_presupuestal }}
+                                </span>
+                            @endif
                         </div>
                     @endif
 
@@ -286,6 +291,28 @@
                                 </svg>
                                 Notificaciones
                             </a>
+
+                            @if (auth()->user()->hasAdministrativeAccess())
+                                <div class="my-1 border-t border-gray-100"></div>
+                                <a href="{{ route('admin.convocatoria-plantillas.index') }}"
+                                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-gray-50">
+                                    <svg class="h-5 w-5 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+                                            d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Zm7 0v4h4M8 12h8m-8 4h8" />
+                                    </svg>
+                                    Plantillas de convocatorias
+                                </a>
+                                <a href="{{ route('admin.catalogos-excel.index') }}"
+                                    class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-gray-50">
+                                    <svg class="h-5 w-5 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                        aria-hidden="true">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+                                            d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 1 4 17.5v-12Zm0 0v12M8 7h8m-8 4h8m-8 4h5" />
+                                    </svg>
+                                    Información complementaria
+                                </a>
+                            @endif
 
                             <button type="button" data-theme-toggle aria-pressed="false"
                                 class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm transition hover:bg-gray-50">

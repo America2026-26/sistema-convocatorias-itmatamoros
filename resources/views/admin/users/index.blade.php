@@ -60,6 +60,10 @@
                             <dt class="text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de perfil</dt>
                             <dd class="mt-1 break-words text-gray-800">{{ $user->tipo_usuario ?? '—' }}</dd>
                         </div>
+                        <div>
+                            <dt class="text-xs font-semibold uppercase tracking-wide text-gray-500">Clave o plaza</dt>
+                            <dd class="mt-1 break-words text-gray-800">{{ $user->clave_presupuestal ?? $user->plaza_jornada ?? '—' }}</dd>
+                        </div>
                     </dl>
 
                     @if (auth()->user()->isAdmin())
@@ -95,6 +99,7 @@
                         <th scope="col" class="px-5 py-3">Correo</th>
                         <th scope="col" class="px-5 py-3">Rol</th>
                         <th scope="col" class="px-5 py-3">Tipo de perfil</th>
+                        <th scope="col" class="px-5 py-3">Clave o plaza</th>
                         @if (auth()->user()->isAdmin())
                             <th scope="col" class="px-5 py-3 text-right">Acciones</th>
                         @endif
@@ -107,6 +112,7 @@
                             <td class="px-5 py-4 text-gray-700">{{ $user->email }}</td>
                             <td class="px-5 py-4 text-gray-700">{{ $user->roleLabel() }}</td>
                             <td class="px-5 py-4 text-gray-700">{{ $user->tipo_usuario ?? '—' }}</td>
+                            <td class="px-5 py-4 text-gray-700">{{ $user->clave_presupuestal ?? $user->plaza_jornada ?? '—' }}</td>
                             @if (auth()->user()->isAdmin())
                                 <td class="px-5 py-4">
                                     <div class="flex justify-end gap-3">

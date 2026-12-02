@@ -89,12 +89,7 @@
                 'Departamento de adscripción' => $details['departamento_adscripcion'] ?? null,
                 'Perfil académico requerido' => $details['perfil_academico'] ?? null,
                 'Requisitos reglamentarios' => $details['requisitos_reglamentarios'] ?? null,
-                'Fecha de evaluación' => isset($details['fecha_evaluacion'])
-                    ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y')
-                    : null,
-                'Hora de evaluación' => $details['hora_evaluacion'] ?? null,
-                'Lugar de evaluación' => $details['lugar_evaluacion'] ?? null,
-                'Pruebas de evaluación' => $details['pruebas_evaluacion'] ?? [],
+                'Pruebas de evaluación' => $details['pruebas_evaluacion'] ?? \App\Models\Convocatoria::EVALUATION_TESTS,
                 'Documentación obligatoria adicional' => $details['documentacion_obligatoria'] ?? null,
             ],
             ['Docente', 'Cerrada'] => [
@@ -103,11 +98,6 @@
                     $convocatoria->availableClosedProcesses(),
                 ),
                 'Categoría actual' => $details['categoria_actual'] ?? null,
-                'Fecha de evaluación' => isset($details['fecha_evaluacion'])
-                    ? \Carbon\Carbon::parse($details['fecha_evaluacion'])->format('d/m/Y')
-                    : null,
-                'Hora de evaluación' => $details['hora_evaluacion'] ?? null,
-                'Lugar de evaluación' => $details['lugar_evaluacion'] ?? null,
                 'Clave presupuestal' => $details['clave_presupuestal'] ?? null,
                 'Descripción de la plaza' => $details['descripcion_plaza'] ?? null,
                 'Horas de la plaza' => isset($details['horas']) ? $details['horas'].' horas' : null,

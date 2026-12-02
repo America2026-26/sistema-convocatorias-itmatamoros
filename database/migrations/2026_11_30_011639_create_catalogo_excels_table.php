@@ -11,17 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('convocatoria_excels', function (Blueprint $table) {
+        Schema::create('catalogo_excels', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('convocatoria_id')->constrained()->cascadeOnDelete();
-            $table->foreignId('publicado_por')->nullable()->constrained('users')->nullOnDelete();
             $table->string('tipo', 32);
+            $table->foreignId('publicado_por')->nullable()->constrained('users')->nullOnDelete();
             $table->string('nombre_archivo', 255);
             $table->string('ruta_archivo', 500);
+            $table->unsignedInteger('registros_importados');
             $table->boolean('es_actual')->default(true);
             $table->timestamps();
 
-            $table->index(['convocatoria_id', 'tipo', 'es_actual']);
+            $table->index(['tipo', 'es_actual']);
         });
     }
 
@@ -30,6 +30,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('convocatoria_excels');
+        Schema::dropIfExists('catalogo_excels');
     }
 };

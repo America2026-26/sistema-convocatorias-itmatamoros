@@ -80,6 +80,7 @@ class User extends Authenticatable
         'rfc',
         'tipo_usuario',
         'plaza_jornada',
+        'clave_presupuestal',
         'role',
         'sexo',
     ];

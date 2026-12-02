@@ -7,6 +7,8 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpWord\IOFactory;
+use PhpOffice\PhpWord\PhpWord;
 use Tests\TestCase;
 
 class ConvocatoriaPlantillaControllerTest extends TestCase
@@ -31,11 +33,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             $this->actingAs($publisher)
                 ->post(route('admin.convocatoria-plantillas.store'), [
                     'tipo_concurso' => $type,
-                    'documento' => UploadedFile::fake()->create(
-                        'formato.docx',
-                        30,
-                        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                    ),
+                    'documento' => $this->docxFile('formato.docx'),
                 ])
                 ->assertRedirect(route('admin.convocatoria-plantillas.index'));
 
@@ -63,34 +61,189 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
                 (string) $download->headers->get('content-disposition'),
             );
 
-            $this->get(route('admin.convocatoria-plantillas.pdf', $publishedVersion))
-                ->assertNotFound();
+            $pdf = $this->get(route('admin.convocatoria-plantillas.pdf', $publishedVersion));
+            $pdf->assertOk()
+                ->assertDownload('plantilla-'.strtolower($type).'-2026-11.pdf')
+                ->assertHeader('content-type', 'application/pdf')
+                ->assertHeader('x-content-type-options', 'nosniff');
+            $pdfPath = $pdf->baseResponse->getFile()->getPathname();
+            $contents = file_get_contents($pdfPath);
+            $this->assertIsString($contents);
+            $this->assertSame('%PDF-', substr($contents, 0, 5));
+            if (! unlink($pdfPath)) {
+                throw new \RuntimeException('No fue posible eliminar el PDF temporal de prueba.');
+            }
+
+            $this->get(route('admin.convocatoria-plantillas.index'))
+                ->assertOk()
+                ->assertSee(route('admin.convocatoria-plantillas.pdf', $publishedVersion), false);
         }
 
         $this->assertDatabaseCount('convocatoria_plantillas', 4);
     }
 
-    public function test_current_system_templates_are_listed_and_available_as_pdfs(): void
+    public function test_current_system_templates_are_listed_without_sample_pdfs(): void
     {
+        Storage::fake('local');
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]));
 
         $this->get(route('admin.convocatoria-plantillas.index'))
             ->assertOk()
             ->assertSee('Historial de plantillas')
+            ->assertSee('name="tipo_concurso" value="Abierta"', false)
+            ->assertSee('name="tipo_concurso" value="Cerrada"', false)
+            ->assertSee('<details data-template-history', false)
+            ->assertDontSee('<details data-template-history open', false)
             ->assertSee('Plantilla anterior al historial')
-            ->assertSee('DOCX no disponible');
+            ->assertSee('PDF de muestra no disponible')
+            ->assertSee('DOCX / PDF no disponibles')
+            ->assertSee('Cómo preparar las plantillas')
+            ->assertSee('Guía PDF pendiente de carga');
 
         foreach (ConvocatoriaPlantilla::TYPES as $type) {
             $template = ConvocatoriaPlantilla::query()
                 ->where('tipo_concurso', $type)
                 ->where('origen', ConvocatoriaPlantilla::ORIGIN_SYSTEM)
                 ->firstOrFail();
-            $response = $this->get(route('admin.convocatoria-plantillas.pdf', $template));
-
-            $response->assertOk();
-            $this->assertSame('application/pdf', $response->headers->get('content-type'));
-            $this->assertStringContainsString('%PDF', $response->getContent());
+            $this->get(route('admin.convocatoria-plantillas.pdf', $template))
+                ->assertNotFound();
         }
+    }
+
+    public function test_uploaded_template_pdf_is_generated_from_the_full_docx_template(): void
+    {
+        Storage::fake('local');
+        $templateContents = file_get_contents(resource_path('convocatorias/Convocatoria_Abierta_2026.docx'));
+        $this->assertIsString($templateContents);
+        $templatePath = 'convocatoria-plantillas/plantilla-con-logos.docx';
+        Storage::disk('local')->put($templatePath, $templateContents);
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $plantilla = ConvocatoriaPlantilla::query()->create([
+            'tipo_concurso' => ConvocatoriaPlantilla::TYPE_OPEN,
+            'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
+            'archivo_nombre' => 'Convocatoria_Abierta_2026.docx',
+            'archivo_path' => $templatePath,
+            'es_actual' => false,
+            'publicado_por' => $administrator->id,
+        ]);
+        $downloadedPdfPath = null;
+        $originalExecutionTimeLimit = (int) ini_get('max_execution_time');
+        $this->assertTrue(set_time_limit(5));
+
+        try {
+            $response = $this->actingAs($administrator)
+                ->get(route('admin.convocatoria-plantillas.pdf', $plantilla));
+            $response->assertOk()
+                ->assertHeader('content-type', 'application/pdf');
+            $downloadedPdfPath = $response->baseResponse->getFile()->getPathname();
+            $pdfContents = file_get_contents($downloadedPdfPath);
+            $this->assertIsString($pdfContents);
+            $this->assertSame('%PDF-', substr($pdfContents, 0, 5));
+            $this->assertGreaterThan(100_000, strlen($pdfContents));
+            $this->assertSame('5', ini_get('max_execution_time'));
+        } finally {
+            set_time_limit($originalExecutionTimeLimit);
+
+            if ($downloadedPdfPath !== null && is_file($downloadedPdfPath) && ! unlink($downloadedPdfPath)) {
+                throw new \RuntimeException('No fue posible eliminar el PDF temporal de prueba.');
+            }
+        }
+    }
+
+    public function test_template_history_is_collapsible_and_paginates_five_versions(): void
+    {
+        Storage::fake('local');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach (range(1, 6) as $version) {
+            $template = ConvocatoriaPlantilla::query()->create([
+                'tipo_concurso' => ConvocatoriaPlantilla::TYPE_OPEN,
+                'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
+                'archivo_nombre' => "plantilla-version-{$version}.docx",
+                'archivo_path' => "convocatoria-plantillas/plantilla-version-{$version}.docx",
+                'es_actual' => false,
+                'publicado_por' => $administrator->id,
+            ]);
+            $template->forceFill(['created_at' => now()->addSeconds($version)])->save();
+        }
+
+        $this->actingAs($administrator)
+            ->withSession(['status' => null])
+            ->get(route('admin.convocatoria-plantillas.index'))
+            ->assertOk()
+            ->assertSee('plantilla-version-6.docx')
+            ->assertSee('plantilla-version-2.docx')
+            ->assertDontSee('plantilla-version-1.docx')
+            ->assertDontSee('<details data-template-history open', false);
+
+        $pageTwo = $this->get(route('admin.convocatoria-plantillas.index', ['page' => 2]));
+        $pageTwo->assertOk()
+            ->assertSee('plantilla-version-1.docx')
+            ->assertDontSee('plantilla-version-2.docx');
+    }
+
+    public function test_deleting_template_versions_cleans_files_restores_previous_active_and_protects_system_templates(): void
+    {
+        Storage::fake('local');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $this->actingAs($administrator);
+
+        foreach (['plantilla-primera.docx', 'plantilla-segunda.docx'] as $filename) {
+            $this->post(route('admin.convocatoria-plantillas.store'), [
+                'tipo_concurso' => ConvocatoriaPlantilla::TYPE_OPEN,
+                'documento' => $this->docxFile($filename),
+            ])->assertRedirect(route('admin.convocatoria-plantillas.index'));
+        }
+
+        $versions = ConvocatoriaPlantilla::query()
+            ->where('tipo_concurso', ConvocatoriaPlantilla::TYPE_OPEN)
+            ->where('origen', ConvocatoriaPlantilla::ORIGIN_UPLOAD)
+            ->orderBy('id')
+            ->get();
+        $previousVersion = $versions->firstOrFail();
+        $activeVersion = $versions->last();
+
+        $this->delete(route('admin.convocatoria-plantillas.destroy', $previousVersion))
+            ->assertRedirect(route('admin.convocatoria-plantillas.index'));
+
+        $this->assertDatabaseMissing('convocatoria_plantillas', ['id' => $previousVersion->id]);
+        $this->assertDatabaseHas('convocatoria_plantillas', [
+            'id' => $activeVersion->id,
+            'es_actual' => true,
+        ]);
+        Storage::disk('local')->assertMissing($previousVersion->archivo_path);
+
+        $this->delete(route('admin.convocatoria-plantillas.destroy', $activeVersion))
+            ->assertRedirect(route('admin.convocatoria-plantillas.index'));
+
+        $systemTemplate = ConvocatoriaPlantilla::query()
+            ->where('tipo_concurso', ConvocatoriaPlantilla::TYPE_OPEN)
+            ->where('origen', ConvocatoriaPlantilla::ORIGIN_SYSTEM)
+            ->firstOrFail();
+        $this->assertDatabaseHas('convocatoria_plantillas', [
+            'id' => $systemTemplate->id,
+            'es_actual' => true,
+        ]);
+        Storage::disk('local')->assertMissing($activeVersion->archivo_path);
+
+        $this->delete(route('admin.convocatoria-plantillas.destroy', $systemTemplate))
+            ->assertNotFound();
+        $this->assertDatabaseCount('audit_logs', 4);
+    }
+
+    public function test_template_upload_guide_downloads_as_a_private_pdf_when_available(): void
+    {
+        Storage::fake('local');
+        Storage::disk('local')->put('guias/plantillas-convocatoria.pdf', "%PDF-1.4\nGuía de plantillas");
+
+        $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->get(route('admin.convocatoria-plantillas.guide'));
+
+        $response->assertOk()
+            ->assertHeader('content-type', 'application/pdf')
+            ->assertHeader('x-content-type-options', 'nosniff')
+            ->assertHeader('cache-control', 'no-store, private');
+        $this->assertStringContainsString('guia-publicacion-plantillas.pdf', (string) $response->headers->get('content-disposition'));
     }
 
     public function test_guests_and_non_administrative_roles_cannot_manage_or_download_templates(): void
@@ -139,5 +292,41 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
 
         $this->assertDatabaseCount('convocatoria_plantillas', 2);
         $this->assertSame([], Storage::disk('local')->allFiles('convocatoria-plantillas'));
+    }
+
+    private function docxFile(string $filename): UploadedFile
+    {
+        $word = new PhpWord;
+        $word->addSection()->addText('Contenido de prueba de la plantilla.');
+        $temporaryPath = tempnam(sys_get_temp_dir(), 'plantilla-docx-');
+
+        if ($temporaryPath === false) {
+            throw new \RuntimeException('No fue posible crear el DOCX de prueba.');
+        }
+
+        try {
+            IOFactory::createWriter($word, 'Word2007')->save($temporaryPath);
+            $contents = file_get_contents($temporaryPath);
+        } finally {
+            if (is_file($temporaryPath) && ! unlink($temporaryPath)) {
+                throw new \RuntimeException('No fue posible eliminar el DOCX temporal de prueba.');
+            }
+        }
+
+        if ($contents === false) {
+            throw new \RuntimeException('No fue posible leer el DOCX de prueba.');
+        }
+
+        $file = UploadedFile::fake()->create(
+            $filename,
+            1,
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        );
+
+        if (file_put_contents($file->getPathname(), $contents) === false) {
+            throw new \RuntimeException('No fue posible guardar el DOCX de prueba.');
+        }
+
+        return $file;
     }
 }

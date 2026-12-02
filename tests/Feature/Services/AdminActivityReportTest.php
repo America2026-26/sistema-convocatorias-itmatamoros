@@ -54,6 +54,13 @@ class AdminActivityReportTest extends TestCase
             'Cerrada',
             '2025-12-31 12:00:00',
         );
+        $openConvocatoria->forceFill([
+            'salario' => '24500.50',
+            'detalles_especificos' => [
+                'clave_presupuestal' => 'PR-001',
+                'descripcion_plaza' => 'Profesor de matemáticas',
+            ],
+        ])->save();
 
         $this->createPostulacion($man, $openConvocatoria, '2026-07-31 23:59:59');
         $this->createPostulacion($woman, $openConvocatoria, '2026-01-01 00:00:00');
@@ -85,6 +92,9 @@ class AdminActivityReportTest extends TestCase
         $this->assertSame([
             'titulo' => 'Convocatoria Docente',
             'tipoConcurso' => 'Abierta',
+            'clavePresupuestal' => 'PR-001',
+            'descripcionPlaza' => 'Profesor de matemáticas',
+            'salario' => '24500.50',
             'totalPostulantes' => 2,
             'hombres' => 1,
             'mujeres' => 1,
@@ -93,6 +103,37 @@ class AdminActivityReportTest extends TestCase
         $this->assertSame(1, $convocatorias['Convocatoria Cerrada']['sinDato']);
         $this->assertSame(0, $convocatorias['Convocatoria Docente sin postulantes']['totalPostulantes']);
         $this->assertSame(1, $convocatorias['Convocatoria Histórica']['totalPostulantes']);
+    }
+
+    public function test_pdf_view_renders_budget_key_description_and_salary_for_each_convocatoria(): void
+    {
+        $html = view('admin.reports.pdf', [
+            'periodType' => 'semestral',
+            'periodLabel' => 'Primer semestre 2026',
+            'periodStart' => Carbon::parse('2026-01-01'),
+            'periodEnd' => Carbon::parse('2026-07-31'),
+            'usersRegisteredCount' => 1,
+            'openConvocatoriasCount' => 1,
+            'closedConvocatoriasCount' => 0,
+            'applicationsCount' => 1,
+            'applicationsByUser' => [],
+            'applicationsByConvocatoria' => [[
+                'titulo' => 'Convocatoria docente',
+                'tipoConcurso' => 'Abierta',
+                'clavePresupuestal' => 'PR-001',
+                'descripcionPlaza' => 'Profesor de matemáticas',
+                'salario' => '24500.50',
+                'totalPostulantes' => 1,
+                'hombres' => 1,
+                'mujeres' => 0,
+                'sinDato' => 0,
+            ]],
+        ])->render();
+
+        $this->assertStringContainsString('Clave presupuestal', $html);
+        $this->assertStringContainsString('PR-001', $html);
+        $this->assertStringContainsString('Profesor de matemáticas', $html);
+        $this->assertStringContainsString('$24,500.50', $html);
     }
 
     private function createConvocatoria(

@@ -102,13 +102,37 @@
             <select id="plaza_jornada" name="plaza_jornada"
                 class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
                 <option value="">Selecciona una plaza docente</option>
-                @foreach (\App\Models\Convocatoria::TEACHING_POSITIONS as $positionCode => $positionLabel)
+                @foreach ($teachingPositionOptions as $positionCode => $positionLabel)
                     <option value="{{ $positionCode }}" @selected(old('plaza_jornada', $user->plaza_jornada ?? '') === $positionCode)>
                         {{ $positionCode }} — {{ $positionLabel }}
                     </option>
                 @endforeach
             </select>
+            @if ($teachingPositionOptions === [])
+                <p class="mt-1 text-xs text-gray-500">No hay claves docentes cargadas en el catálogo vigente.</p>
+            @endif
             @error('plaza_jornada')
+                <p role="alert" class="mt-1 text-sm text-red-700">{{ $message }}</p>
+            @enderror
+        </div>
+
+        <div data-non-teaching-budget-key-field
+            @if (old('role', $user->role ?? 'usuario') !== 'usuario' || old('tipo_usuario', $user->tipo_usuario ?? 'aspirante_docente') !== 'aspirante_no_docente') hidden @endif>
+            <label for="clave_presupuestal" class="mb-1 block text-xs font-semibold uppercase text-gray-700">Clave presupuestal no docente</label>
+            <select id="clave_presupuestal" name="clave_presupuestal"
+                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
+                <option value="">Selecciona una clave presupuestal</option>
+                @foreach ($nonTeachingPlazas as $plaza)
+                    <option value="{{ $plaza->clave_presupuestal }}"
+                        @selected(old('clave_presupuestal', $user->clave_presupuestal ?? '') === $plaza->clave_presupuestal)>
+                        {{ $plaza->clave_presupuestal }}{{ $plaza->descripcion_plaza ? ' — '.$plaza->descripcion_plaza : '' }}
+                    </option>
+                @endforeach
+            </select>
+            @if ($nonTeachingPlazas->isEmpty())
+                <p class="mt-1 text-xs text-gray-500">No hay claves no docentes cargadas en el catálogo vigente.</p>
+            @endif
+            @error('clave_presupuestal')
                 <p role="alert" class="mt-1 text-sm text-red-700">{{ $message }}</p>
             @enderror
         </div>

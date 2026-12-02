@@ -8,7 +8,9 @@
     "require": {
         "php": "^8.3",
         "laravel/framework": "^13.17",
-        "laravel/tinker": "^3.0"
+        "laravel/tinker": "^3.0",
+        "phpoffice/phpspreadsheet": "^5.12",
+        "phpoffice/phpword": "^1.4"
     },
     "require-dev": {
         "barryvdh/laravel-dompdf": "3.1.2",

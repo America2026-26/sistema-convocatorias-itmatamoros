@@ -14,7 +14,6 @@
             'submitLabel' => 'Guardar cambios',
             'tipoConcurso' => $convocatoria->tipo_concurso,
             'tipoPersonal' => $convocatoria->tipo_personal,
-            'reservedPlazaCodes' => $reservedPlazaCodes,
         ])
     </section>
 @endsection
