@@ -107,6 +107,10 @@
                         <dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Rol del sistema</dt>
                         <dd class="mt-2 text-base font-medium capitalize text-slate-900">{{ $user->role }}</dd>
                     </div>
+                    <div class="rounded-xl border border-slate-100 bg-slate-50/80 p-4">
+                        <dt class="text-xs font-semibold uppercase tracking-wide text-slate-500">Sexo</dt>
+                        <dd class="mt-2 text-base font-medium capitalize text-slate-900">{{ $user->sexo ?: 'No registrado' }}</dd>
+                    </div>
                 </dl>
             </div>
         </div>
@@ -120,7 +124,7 @@
                 <div class="flex items-start justify-between gap-4">
                     <div>
                         <h2 id="photo-modal-title" class="text-lg font-bold text-gray-900">Foto de perfil</h2>
-                        <p class="mt-1 text-sm text-gray-600">Consulta, cambia o elimina tu imagen.</p>
+                        <p class="mt-1 text-sm text-gray-600">Cambia o elimina tu imagen.</p>
                     </div>
                     <button type="button" data-photo-modal-close aria-label="Cerrar ventana"
                         class="rounded-lg p-2 text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-rose-700">
@@ -204,9 +208,8 @@
                         </button>
                     </form>
                 </div>
-
                 <p class="mt-5 text-center text-xs text-gray-500">
-                    JPG, PNG o WebP. La imagen final se guarda recortada en formato cuadrado.
+                    Solo se admiten JPG, PNG o WebP.
                 </p>
             </div>
         </div>

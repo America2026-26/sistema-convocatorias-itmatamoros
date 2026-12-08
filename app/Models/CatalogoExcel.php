@@ -5,6 +5,9 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+/**
+ * Registra cada archivo importado y distingue la version vigente del historial.
+ */
 class CatalogoExcel extends Model
 {
     public const TYPE_POSITIONS = 'plazas';
@@ -19,9 +22,9 @@ class CatalogoExcel extends Model
      * @var array<string, string>
      */
     public const TYPES = [
-        self::TYPE_POSITIONS => 'Información de plazas docentes',
+        self::TYPE_POSITIONS => 'Información Personal Docente',
         self::TYPE_SALARIES => 'Información salarial docente',
-        self::TYPE_NON_TEACHING_POSITIONS => 'Información de plazas no docentes',
+        self::TYPE_NON_TEACHING_POSITIONS => 'Información Personal No Docente',
         self::TYPE_NON_TEACHING_SALARIES => 'Información salarial no docente',
     ];
 

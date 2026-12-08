@@ -275,7 +275,9 @@ class AdminUserController extends Controller
         $plazas = CatalogoPlaza::query()
             ->where('tipo_personal', CatalogoPlaza::PERSONNEL_NON_TEACHING)
             ->orderBy('clave_presupuestal')
-            ->get(['id', 'clave_presupuestal', 'descripcion_plaza']);
+            ->get(['id', 'clave_presupuestal', 'descripcion_plaza'])
+            ->unique('clave_presupuestal')
+            ->values();
 
         if (
             $user?->clave_presupuestal

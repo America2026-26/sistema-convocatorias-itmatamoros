@@ -14,6 +14,7 @@
             </div>
         </header>
 
+        {{-- Muestra confirmaciones y errores de validación devueltos por las acciones del catálogo. --}}
         @if (session('status'))
             <p role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
                 {{ session('status') }}
@@ -27,6 +28,7 @@
             </div>
         @endif
 
+        {{-- Resume el estado actual de cada catálogo e incluye los formularios para importar nuevas versiones. --}}
         <div class="grid gap-6 lg:grid-cols-3">
             <!-- <aside class="h-fit rounded-xl border border-rose-200 bg-white p-5 shadow-sm" aria-labelledby="catalog-guide-heading">
                 <p class="text-xs font-semibold uppercase tracking-wide text-rose-900">Guía PDF</p>
@@ -34,7 +36,7 @@
                 <p class="mt-2 text-sm leading-6 text-gray-600">
                     Consulta el instructivo para conocer el formato y los encabezados requeridos para cada catálogo.
                 </p>
-                @if ($guideAvailable)
+                @if ($guiaDisponible)
                     <a href="{{ route('admin.catalogos-excel.guide') }}"
                         class="mt-4 inline-flex items-center justify-center rounded-lg bg-rose-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-800">
                         Descargar guía PDF
@@ -49,22 +51,22 @@
 
             <div class="space-y-6 lg:col-span-2">
                 <section class="grid gap-4 md:grid-cols-2" aria-label="Catálogos vigentes">
-                    @foreach ($types as $type => $label)
-                        @php($currentFile = $currentFiles->get($type))
+                    @foreach ($tipos as $tipoCatalogo => $etiqueta)
+                        @php($archivoActual = $archivosActuales->get($tipoCatalogo))
                         <article class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-                            <h2 class="text-lg font-semibold text-gray-900">{{ $label }}</h2>
+                            <h2 class="text-lg font-semibold text-gray-900">{{ $etiqueta }}</h2>
                             <p class="mt-2 text-sm text-gray-600">
-                                {{ number_format($counts[$type] ?? 0) }}
-                                {{ str_contains($type, 'plazas') ? 'plazas' : 'salarios' }}
+                                {{ number_format($conteos[$tipoCatalogo] ?? 0) }}
+                                {{ str_contains($tipoCatalogo, 'plazas') ? 'plazas' : 'salarios' }}
                                 disponibles en el catálogo.
                             </p>
-                            @if ($currentFile)
-                                <p class="mt-3 break-all text-sm text-gray-700">{{ $currentFile->nombre_archivo }}</p>
+                            @if ($archivoActual)
+                                <p class="mt-3 break-all text-sm text-gray-700">{{ $archivoActual->nombre_archivo }}</p>
                                 <p class="mt-1 text-xs text-gray-500">
-                                    Actualizado {{ $currentFile->created_at->locale('es')->translatedFormat('F Y') }}
-                                    · {{ number_format($currentFile->registros_importados) }} filas importadas
-                                    @if ($currentFile->publicador)
-                                        · {{ $currentFile->publicador->name }}
+                                    Actualizado {{ $archivoActual->created_at->locale('es')->translatedFormat('F Y') }}
+                                    · {{ number_format($archivoActual->registros_importados) }} filas importadas
+                                    @if ($archivoActual->publicador)
+                                        · {{ $archivoActual->publicador->name }}
                                     @endif
                                 </p>
                             @else
@@ -74,13 +76,16 @@
                     @endforeach
                 </section>
 
+                {{-- Explica cómo se relacionan los catálogos y qué datos permanecen históricos. --}}
                 <aside class="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm leading-6 text-blue-950">
-                    Los catálogos docentes y no docentes se mantienen separados y se relacionan mediante la
-                    <strong>CLAVE PRESUPUESTAL</strong>.
+                    Los catálogos docentes y no docentes se mantienen separados. La
+                    <strong>CLAVE PRESUPUESTAL</strong> puede repetirse; cada <strong>DIAGONAL</strong> identifica a una
+                    persona y debe ser única.
                     Al importar una versión nueva, el catálogo vigente se reemplaza y la versión anterior permanece descargable.
                     Las convocatorias guardadas conservan los datos que tenían al publicarse.
                 </aside>
 
+                {{-- Cada formulario importa un tipo de archivo y personal de forma independiente. --}}
                 <section class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm" aria-labelledby="catalog-upload-heading">
                     <div class="border-b border-gray-200 px-5 py-4">
                         <h2 id="catalog-upload-heading" class="text-lg font-semibold text-gray-900">Subir o actualizar catálogos</h2>
@@ -91,31 +96,78 @@
                             class="flex flex-col gap-4 rounded-lg border border-gray-200 p-4">
                             @csrf
                             <div>
-                                <h3 class="font-semibold text-gray-900">Plazas y su información</h3>
+                                <h3 class="font-semibold text-gray-900">Información Personal Docente</h3>
                                 <p class="mt-1 text-sm leading-6 text-gray-600">
                                     Se aceptan .xls y .xlsx de hasta 20 MB. Máximo 50,000 filas.
                                 </p>
                             </div>
                             <div>
-                                <label for="archivo_plazas" class="block text-sm font-semibold text-gray-800">Archivo de plazas</label>
+                                <label for="archivo_plazas" class="block text-sm font-semibold text-gray-800">Archivo de información personal docente</label>
                                 <input id="archivo_plazas" name="archivo_plazas" type="file" accept=".xls,.xlsx" required
                                     class="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2">
                                 <p class="mt-1 text-xs leading-5 text-gray-500">
-                                    Requiere los encabezados de plaza, clave presupuestal, categoría, descripción, horarios,
-                                    asignaturas y requisitos. La columna PERIODO DE CONTRATACION es opcional en archivos anteriores.
+                                    Encabezados: UR, CLAVE PRESUPUESTAL, DIAGONALES, DESCRIPCION DE LA PLAZA, CATEGORIA,
+                                    HORAS DE LA PLAZA, ADSCRIPCION, DEPARTAMENTO DE ADSCRIPCION, AREA DE CONOCIMIENTO,
+                                    DISCIPLINA DEL AREA DE CONOCIMIENTO, ASIGNATURAS, DIAS DE TRABAJO, HORARIO DE LABORES,
+                                    PERIODO DE CONTRATACION, PERFIL ACADEMICO REQUERIDO, REQUISITOS REGLAMENTARIOS APLICABLES,
+                                    GENERALES, AlternativaI, alternativaII, TipoAlternativa, NOMBRE, RFC y CURP.
+                                    Cada diagonal debe ser unica dentro del archivo.
+                                    Para indicar una plaza vacante, deja NOMBRE, RFC y CURP vacíos; la diagonal sigue siendo obligatoria.
                                 </p>
+                                <details class="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+                                    <summary class="cursor-pointer font-semibold">Ver orden de columnas del Excel docente</summary>
+                                    <p class="mt-2 leading-6">
+                                        Coloca estos 23 encabezados en la primera fila y en el orden indicado. <code>UR</code>
+                                        identifica la unidad responsable y debe ser la primera columna.
+                                    </p>
+                                    <ol class="mt-2 list-inside list-decimal space-y-1">
+                                        <li><code>UR</code></li>
+                                        <li><code>CLAVE PRESUPUESTAL</code></li>
+                                        <li><code>DIAGONALES</code></li>
+                                        <li><code>DESCRIPCION DE LA PLAZA</code></li>
+                                        <li><code>CATEGORIA</code></li>
+                                        <li><code>HORAS DE LA PLAZA</code></li>
+                                        <li><code>ADSCRIPCION</code></li>
+                                        <li><code>DEPARTAMENTO DE ADSCRIPCION</code></li>
+                                        <li><code>AREA DE CONOCIMIENTO</code></li>
+                                        <li><code>DISCIPLINA DEL AREA DE CONOCIMIENTO</code></li>
+                                        <li><code>ASIGNATURAS</code></li>
+                                        <li><code>DIAS DE TRABAJO</code></li>
+                                        <li><code>HORARIO DE LABORES</code></li>
+                                        <li><code>PERIODO DE CONTRATACION</code></li>
+                                        <li><code>PERFIL ACADEMICO REQUERIDO</code></li>
+                                        <li><code>REQUISITOS REGLAMENTARIOS APLICABLES</code></li>
+                                        <li><code>GENERALES</code></li>
+                                        <li><code>AlternativaI</code></li>
+                                        <li><code>alternativaII</code></li>
+                                        <li><code>TipoAlternativa</code> (acepta <code>1</code>, <code>2</code> o <code>1,2</code>)</li>
+                                        <li><code>NOMBRE</code></li>
+                                        <li><code>RFC</code></li>
+                                        <li><code>CURP</code></li>
+                                    </ol>
+                                    <p class="mt-2 leading-6">
+                                        Si <code>TipoAlternativa</code> es <code>1</code>, llena solo <code>AlternativaI</code>;
+                                        si es <code>2</code>, llena solo <code>alternativaII</code>; y si es <code>1,2</code>,
+                                        llena ambas. La columna de la alternativa no disponible debe quedar vacía. En la convocatoria
+                                        se seleccionan inicialmente las alternativas disponibles; puedes desmarcar cualquiera y su
+                                        variable DOCX mostrará “No aplica.”.
+                                    </p>
+                                </details>
                                 @error('archivo_plazas')
                                     <p class="mt-1 text-sm text-red-700">{{ $message }}</p>
                                 @enderror
                             </div>
-                            <a href="{{ asset('ejemplos/plazas_docentes_detalle-v3.xlsx') }}"
-                                download="plazas_docentes_detalle-v3.xlsx"
+                            <a href="{{ asset('ejemplos/informacion_personal_docente.xlsx') }}"
+                                download="informacion_personal_docente.xlsx"
                                 class="text-sm font-semibold text-rose-900 underline hover:text-rose-700">
-                                Descargar ejemplo de plazas (.xlsx)
+                                Descargar plantilla de Información Personal Docente (.xlsx)
                             </a>
+                            <p class="text-xs leading-5 text-gray-500">
+                                La plantilla incluye solo encabezados; agrega una fila por plaza antes de importarla.
+                            </p>
                             <button type="submit"
                                 class="mt-auto rounded-lg bg-rose-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-800">
-                                Importar plazas
+                                Importar información personal docente
                             </button>
                         </form>
 
@@ -123,20 +175,22 @@
                             class="flex flex-col gap-4 rounded-lg border border-gray-200 p-4">
                             @csrf
                             <div>
-                                <h3 class="font-semibold text-gray-900">Plazas y su información no docente</h3>
+                                <h3 class="font-semibold text-gray-900">Información Personal No Docente</h3>
                                 <p class="mt-1 text-sm leading-6 text-gray-600">
                                     Se aceptan .xls y .xlsx de hasta 20 MB. Máximo 50,000 filas.
                                 </p>
                             </div>
                             <div>
-                                <label for="archivo_plazas_no_docentes" class="block text-sm font-semibold text-gray-800">Archivo de plazas no docentes</label>
+                                <label for="archivo_plazas_no_docentes" class="block text-sm font-semibold text-gray-800">Archivo de información personal no docente</label>
                                 <input id="archivo_plazas_no_docentes" name="archivo_plazas_no_docentes" type="file" accept=".xls,.xlsx" required
                                     class="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2">
                                 <p class="mt-1 text-xs leading-5 text-gray-500">
-                                    Encabezados: CATEGORIA, CLAVE PRESUPUESTAL, DESCRIPCION DE LA PLAZA, GRUPO DEL PUESTO,
+                                    Encabezados personales: NOMBRE, RFC, CURP y DIAGONALES. También requiere CATEGORIA,
+                                    CLAVE PRESUPUESTAL, DESCRIPCION DE LA PLAZA, GRUPO DEL PUESTO,
                                     HORAS DE LA PLAZA, DIAS DE TRABAJO, HORARIO DE LABORES, ADSCRIPCION,
                                     DEPARTAMENTO DE ADSCRIPCION, ESCOLARIDAD MINIMA, COMPETENCIAS y REQUISITOS DE INGRESO.
-                                    PERIODO DE CONTRATACION es opcional.
+                                    PERIODO DE CONTRATACION es opcional. Cada diagonal debe ser unica dentro del archivo.
+                                    Para indicar una plaza vacante, deja NOMBRE, RFC y CURP vacíos; la diagonal sigue siendo obligatoria.
                                 </p>
                                 @error('archivo_plazas_no_docentes')
                                     <p class="mt-1 text-sm text-red-700">{{ $message }}</p>
@@ -144,7 +198,7 @@
                             </div>
                             <button type="submit"
                                 class="mt-auto rounded-lg bg-rose-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-800">
-                                Importar plazas no docentes
+                                Importar información personal no docente
                             </button>
                         </form>
 
@@ -209,13 +263,14 @@
             </div>
         </div>
 
-        <details data-catalog-history @if ($history->currentPage() > 1) open @endif
+        {{-- Conserva versiones anteriores y permite descargar o retirar una versión del catálogo. --}}
+        <details data-catalog-history @if ($historial->currentPage() > 1) open @endif
             class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
             aria-labelledby="catalog-history-heading">
             <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4">
                 <span>
                     <span id="catalog-history-heading" class="block text-lg font-semibold text-gray-900">Historial de archivos importados</span>
-                    <span class="mt-1 block text-sm text-gray-600">{{ number_format($history->total()) }} versiones · 5 por página</span>
+                    <span class="mt-1 block text-sm text-gray-600">{{ number_format($historial->total()) }} versiones · 5 por página</span>
                 </span>
                 <span aria-hidden="true" class="text-sm font-semibold text-rose-900">Mostrar u ocultar</span>
             </summary>
@@ -234,15 +289,15 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-100 text-gray-700">
-                            @forelse ($history as $file)
+                            @forelse ($historial as $archivo)
                                 <tr>
-                                    <td class="whitespace-nowrap px-5 py-4">{{ $types[$file->tipo] ?? $file->tipo }}</td>
-                                    <td class="max-w-xs break-all px-5 py-4">{{ $file->nombre_archivo }}</td>
-                                    <td class="whitespace-nowrap px-5 py-4">{{ $file->created_at->format('m/Y') }}</td>
-                                    <td class="px-5 py-4">{{ number_format($file->registros_importados) }}</td>
-                                    <td class="px-5 py-4">{{ $file->publicador?->name ?? 'Usuario eliminado' }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4">{{ $tipos[$archivo->tipo] ?? $archivo->tipo }}</td>
+                                    <td class="max-w-xs break-all px-5 py-4">{{ $archivo->nombre_archivo }}</td>
+                                    <td class="whitespace-nowrap px-5 py-4">{{ $archivo->created_at->format('m/Y') }}</td>
+                                    <td class="px-5 py-4">{{ number_format($archivo->registros_importados) }}</td>
+                                    <td class="px-5 py-4">{{ $archivo->publicador?->name ?? 'Usuario eliminado' }}</td>
                                     <td class="px-5 py-4">
-                                        @if ($file->es_actual)
+                                        @if ($archivo->es_actual)
                                             <span class="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-800">Vigente</span>
                                         @else
                                             <span class="text-xs text-gray-500">Histórico</span>
@@ -250,19 +305,19 @@
                                     </td>
                                     <td class="whitespace-nowrap px-5 py-4">
                                         <div class="flex justify-end gap-2">
-                                            <a href="{{ route('admin.catalogos-excel.xlsx', $file) }}"
+                                            <a href="{{ route('admin.catalogos-excel.xlsx', $archivo) }}"
                                                 class="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50">
                                                 XLSX
                                             </a>
-                                            <a href="{{ route('admin.catalogos-excel.pdf', $file) }}"
+                                            <a href="{{ route('admin.catalogos-excel.pdf', $archivo) }}"
                                                 class="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-900 transition hover:bg-rose-50">
                                                 PDF
                                             </a>
-                                            <a href="{{ route('admin.catalogos-excel.download', $file) }}"
+                                            <a href="{{ route('admin.catalogos-excel.download', $archivo) }}"
                                                 class="rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-600 transition hover:bg-gray-50">
                                                 Original
                                             </a>
-                                            <form action="{{ route('admin.catalogos-excel.destroy', $file) }}" method="POST"
+                                            <form action="{{ route('admin.catalogos-excel.destroy', $archivo) }}" method="POST"
                                                 onsubmit="return confirm('¿Eliminar esta versión? Si está vigente, también se retirarán sus datos del catálogo en uso.')">
                                                 @csrf
                                                 @method('DELETE')
@@ -282,7 +337,7 @@
                         </tbody>
                     </table>
                 </div>
-                <div class="border-t border-gray-200 px-5 py-4">{{ $history->links() }}</div>
+                <div class="border-t border-gray-200 px-5 py-4">{{ $historial->links() }}</div>
             </div>
         </details>
     </section>

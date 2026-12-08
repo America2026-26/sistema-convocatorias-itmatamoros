@@ -27,7 +27,7 @@
             </div>
         @endif
 
-        <div class="grid gap-6 lg:grid-cols-3">
+        <!-- <div class="grid gap-6 lg:grid-cols-3">
             <aside class="h-fit rounded-xl border border-rose-200 bg-white p-5 shadow-sm" aria-labelledby="template-guide-heading">
                 <p class="text-xs font-semibold uppercase tracking-wide text-rose-900">Guía PDF</p>
                 <h2 id="template-guide-heading" class="mt-1 text-lg font-bold text-gray-900">Cómo preparar las plantillas</h2>
@@ -45,7 +45,7 @@
                         Guía PDF pendiente de carga
                     </span>
                 @endif
-            </aside>
+            </aside> -->
 
             <div class="space-y-4 lg:col-span-2">
                 <section class="grid gap-4 sm:grid-cols-2" aria-label="Plantillas activas">
@@ -77,6 +77,37 @@
                     @endforeach
                 </section>
 
+                <details class="overflow-hidden rounded-xl border border-sky-200 bg-white shadow-sm">
+                    <summary class="cursor-pointer px-5 py-4 text-base font-semibold text-gray-900">
+                        Variables DOCX disponibles ({{ count($templateVariables) }})
+                        <span class="mt-1 block text-sm font-normal text-gray-600">
+                            Consulta qué información inserta cada variable y un ejemplo con valores del sistema.
+                        </span>
+                    </summary>
+                    <div class="overflow-x-auto border-t border-gray-200">
+                        <table class="w-full min-w-[52rem] text-left text-sm">
+                            <thead class="bg-gray-50 text-xs uppercase tracking-wide text-gray-600">
+                                <tr>
+                                    <th scope="col" class="px-5 py-3">Variable DOCX</th>
+                                    <th scope="col" class="px-5 py-3">Información que inserta</th>
+                                    <th scope="col" class="px-5 py-3">Ejemplo</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-100">
+                                @foreach ($templateVariables as $templateVariable)
+                                    <tr>
+                                        <td class="whitespace-nowrap px-5 py-3 font-mono text-xs font-semibold text-rose-900">
+                                            {{ '${'.$templateVariable['variable'].'}' }}
+                                        </td>
+                                        <td class="px-5 py-3 text-gray-700">{{ $templateVariable['description'] }}</td>
+                                        <td class="px-5 py-3 text-gray-600">{{ $templateVariable['example'] }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+
                 <section class="grid gap-4 sm:grid-cols-2" aria-label="Publicar plantillas DOCX">
                     @foreach ($tipos as $tipo)
                         <form action="{{ route('admin.convocatoria-plantillas.store') }}" method="POST" enctype="multipart/form-data"
@@ -91,7 +122,7 @@
                                 </p>
                                 @if ($tipo === 'Abierta')
                                     <p class="mt-2 text-xs leading-5 text-gray-600">
-                                        En convocatorias abiertas docentes, conserva los rótulos de las tablas o usa marcadores como ${numero_convocatoria}, ${clave_o_grupo} y ${descripcion_plaza} para indicar dónde insertar los datos.
+                                        En convocatorias abiertas docentes, conserva los rótulos de las tablas o usa marcadores como ${numero_convocatoria}, ${clave_presupuestal} y ${descripcion_plaza} para indicar dónde insertar los datos.
                                     </p>
                                 @else
                                     <p class="mt-2 text-xs leading-5 text-gray-600">

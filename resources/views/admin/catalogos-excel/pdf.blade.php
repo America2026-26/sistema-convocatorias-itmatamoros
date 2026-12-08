@@ -57,7 +57,7 @@
     </style>
 </head>
 <body>
-    <h1>{{ $catalog->tipo === 'plazas' ? 'Información de plazas' : 'Información salarial' }}</h1>
+    <h1>{{ \App\Models\CatalogoExcel::TYPES[$catalog->tipo] ?? 'Catálogo' }}</h1>
     <p>
         Archivo: {{ $catalog->nombre_archivo }}
         · Importado: {{ $catalog->created_at->locale('es')->translatedFormat('F Y') }}

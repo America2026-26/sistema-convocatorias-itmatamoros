@@ -3,8 +3,10 @@ import './calendario.js';
 document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
     const lookupTemplate = form.dataset.plazaLookupUrl;
     const suggestionsUrl = form.dataset.plazaSuggestionsUrl;
+    const diagonalLookupTemplate = form.dataset.diagonalLookupUrl;
+    const diagonalSuggestionsUrl = form.dataset.diagonalSuggestionsUrl;
 
-    if (!lookupTemplate) {
+    if (!lookupTemplate && !diagonalLookupTemplate) {
         return;
     }
 
@@ -19,6 +21,73 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
         message.classList.toggle('text-red-700', isError);
         message.classList.toggle('text-emerald-700', !isError);
     };
+    const confirmEmployeeOccupancy = (data) => new Promise((resolve) => {
+        const dialog = form.querySelector('[data-employee-plaza-dialog]');
+        const dialogMessage = dialog?.querySelector('[data-employee-plaza-message]');
+        const cancelButton = dialog?.querySelector('[data-employee-plaza-cancel]');
+        const confirmButton = dialog?.querySelector('[data-employee-plaza-confirm]');
+
+        if (
+            !(dialog instanceof HTMLDialogElement)
+            || !(dialogMessage instanceof HTMLElement)
+            || !(cancelButton instanceof HTMLButtonElement)
+            || !(confirmButton instanceof HTMLButtonElement)
+        ) {
+            showLookupMessage('No se pudo abrir la confirmación de los datos de la plaza.', true);
+            resolve(null);
+
+            return;
+        }
+
+        const plaza = data.descripcion_plaza || data.clave_presupuestal || 'seleccionada';
+        const diagonal = data.diagonal || 'sin diagonal registrada';
+        const employeeName = typeof data.nombre === 'string' && data.nombre.trim() !== ''
+            ? data.nombre.trim()
+            : 'persona registrada';
+        dialogMessage.textContent = `La plaza ${plaza} con diagonal ${diagonal} está siendo ocupada por: ${employeeName}.`;
+
+        const finish = (accepted) => {
+            cancelButton.removeEventListener('click', cancel);
+            confirmButton.removeEventListener('click', accept);
+            dialog.removeEventListener('cancel', cancelWithKeyboard);
+
+            if (dialog.open) {
+                dialog.close();
+            }
+
+            resolve(accepted);
+        };
+        const cancel = () => finish(false);
+        const accept = () => finish(true);
+        const cancelWithKeyboard = (event) => {
+            event.preventDefault();
+            finish(false);
+        };
+
+        cancelButton.addEventListener('click', cancel);
+        confirmButton.addEventListener('click', accept);
+        dialog.addEventListener('cancel', cancelWithKeyboard);
+        dialog.showModal();
+        cancelButton.focus();
+    });
+    const formatTeachingJornada = (hours) => {
+        const value = String(hours ?? '').trim();
+        const match = value.match(/^(\d+(?:[.,]\d+)?)\s*(?:horas?|hrs?)?$/iu);
+
+        if (!match) {
+            return value;
+        }
+
+        const numericHours = Number(match[1].replace(',', '.'));
+
+        if (numericHours >= 20) {
+            return '00.0';
+        }
+
+        const formattedHours = numericHours.toFixed(1);
+
+        return numericHours < 10 ? `0${formattedHours}` : formattedHours;
+    };
     const copyCatalogData = (fieldset, data) => {
         const categoryField = fieldset.dataset.tipoPersonal === 'Docente' && fieldset.dataset.tipoConcurso === 'Cerrada'
             ? 'categoria_aspirada'
@@ -28,8 +97,11 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
         const fieldNames = {
             categoria: categoryField,
             clave_presupuestal: 'clave_presupuestal',
+            diagonal: 'diagonal',
+            ur: 'ur',
             descripcion_plaza: 'descripcion_plaza',
             horas: 'horas',
+            jornada: 'jornada',
             jornada_dias: 'jornada_dias',
             horario_laboral: 'horario_laboral',
             jornada_horario: 'jornada_horario',
@@ -44,13 +116,18 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             escolaridad_minima: 'escolaridad_minima',
             competencias: 'competencias',
             requisitos_ingreso: 'requisitos_ingreso',
+            generales: 'generales',
+            alternativa1: 'alternativa1',
+            alternativa2: 'alternativa2',
             salario: 'salario',
         };
 
         Object.entries(fieldNames).forEach(([catalogField, detailField]) => {
-            const value = catalogField === 'jornada_horario'
-                ? [data.horas && `${data.horas} horas`, data.jornada_dias, data.horario_laboral].filter(Boolean).join(' · ')
-                : data[catalogField];
+            const value = catalogField === 'jornada'
+                ? formatTeachingJornada(data.horas)
+                : catalogField === 'jornada_horario'
+                    ? [data.horas && `${data.horas} horas`, data.jornada_dias, data.horario_laboral].filter(Boolean).join(' · ')
+                    : data[catalogField];
             const target = fieldset.querySelector(`[name="detalles[${detailField}]"]`);
 
             if (target && value !== undefined) {
@@ -68,10 +145,29 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             }
         });
 
+        [
+            ['1', data.alternativa1],
+            ['2', data.alternativa2],
+        ].forEach(([number, value]) => {
+            const checkbox = fieldset.querySelector(`[data-alternative-checkbox="${number}"]`);
+            const alternativeInput = fieldset.querySelector(`[data-alternative-value="${number}"]`);
+            const alternativeValue = typeof value === 'string' ? value.trim() : '';
+            const isAvailable = alternativeValue !== '';
+
+            if (checkbox instanceof HTMLInputElement && alternativeInput instanceof HTMLTextAreaElement) {
+                checkbox.disabled = !isAvailable;
+                checkbox.checked = isAvailable;
+                alternativeInput.value = isAvailable ? alternativeValue : 'No aplica.';
+                alternativeInput.required = isAvailable;
+            }
+        });
+
         const previewFields = {
             categoria: data.categoria,
+            ur: data.ur,
             descripcion_plaza: data.descripcion_plaza,
             horas: data.horas,
+            jornada: formatTeachingJornada(data.horas),
             area_conocimiento: data.area_conocimiento,
             area_materia: data.area_materia,
             asignaturas: Array.isArray(data.asignaturas) ? data.asignaturas.join(', ') : null,
@@ -82,36 +178,111 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             departamento_adscripcion: data.departamento_adscripcion,
             perfil_academico: data.perfil_academico,
             requisitos_reglamentarios: data.requisitos_reglamentarios,
+            generales: data.generales,
         };
 
         Object.entries(previewFields).forEach(([field, value]) => {
             const preview = fieldset.querySelector(`[data-catalog-preview="${field}"]`);
 
-            if (preview instanceof HTMLInputElement || preview instanceof HTMLTextAreaElement) {
-                preview.value = value || 'Por definir';
+            if (preview instanceof HTMLInputElement || preview instanceof HTMLTextAreaElement || preview instanceof HTMLSelectElement) {
+                preview.value = value || (field === 'ur' || field === 'jornada' ? '' : 'Por definir');
             } else if (preview) {
                 preview.textContent = value || 'Por definir';
             }
         });
     };
 
+    const clearCatalogData = (fieldset) => {
+        [
+            'categoria_nivel',
+            'categoria_aspirada',
+            'categoria_vacante',
+            'ur',
+            'descripcion_plaza',
+            'grupo_puesto',
+            'horas',
+            'jornada',
+            'jornada_dias',
+            'horario_laboral',
+            'jornada_horario',
+            'area_conocimiento',
+            'area_materia',
+            'asignaturas',
+            'adscripcion',
+            'departamento_adscripcion',
+            'perfil_academico',
+            'requisitos_reglamentarios',
+            'periodo_contratacion',
+            'escolaridad_minima',
+            'competencias',
+            'requisitos_ingreso',
+            'generales',
+            'alternativa1',
+            'alternativa2',
+            'salario',
+        ].forEach((field) => {
+            fieldset.querySelectorAll(`[name="detalles[${field}]"]`).forEach((target) => {
+                if (
+                    target instanceof HTMLInputElement
+                    || target instanceof HTMLTextAreaElement
+                    || target instanceof HTMLSelectElement
+                ) {
+                    target.value = '';
+                }
+            });
+        });
+
+        fieldset.querySelectorAll('[data-plaza-assignment]').forEach((target) => {
+            if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+                target.value = '';
+            }
+        });
+        fieldset.querySelectorAll('[data-catalog-preview]').forEach((preview) => {
+            if (
+                preview instanceof HTMLInputElement
+                || preview instanceof HTMLTextAreaElement
+                || preview instanceof HTMLSelectElement
+            ) {
+                preview.value = '';
+            } else {
+                preview.textContent = '';
+            }
+        });
+        fieldset.querySelectorAll('[data-alternative-checkbox]').forEach((target) => {
+            if (target instanceof HTMLInputElement) {
+                target.checked = false;
+                target.disabled = false;
+            }
+        });
+        fieldset.querySelectorAll('[data-alternative-value]').forEach((target) => {
+            if (target instanceof HTMLTextAreaElement) {
+                target.value = '';
+                target.required = false;
+            }
+        });
+    };
+
     const catalogLookupKeys = new WeakMap();
-    const loadCatalogValues = async (input) => {
-        const key = input.value.trim();
+    const loadCatalogValues = async (input, lookupType = 'key', confirmEmployeeData = true) => {
+        const searchValue = input.value.trim();
         const fieldset = input.closest('fieldset[data-convocatoria-details]');
+        const template = lookupType === 'diagonal' ? diagonalLookupTemplate : lookupTemplate;
 
-        if (!key || !fieldset) {
+        if (!searchValue || !fieldset || !template) {
             return;
         }
 
-        if (catalogLookupKeys.get(input) === key) {
+        if (catalogLookupKeys.get(input) === searchValue) {
             return;
         }
-        catalogLookupKeys.set(input, key);
+        catalogLookupKeys.set(input, searchValue);
 
         try {
             const lookupUrl = new URL(
-                lookupTemplate.replace('__clave__', encodeURIComponent(key)),
+                template.replace(
+                    lookupType === 'diagonal' ? '__diagonal__' : '__clave__',
+                    encodeURIComponent(searchValue),
+                ),
                 window.location.origin,
             );
             lookupUrl.searchParams.set('tipo_personal', fieldset.dataset.tipoPersonal || 'Docente');
@@ -120,8 +291,8 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             });
             const payload = await response.json();
 
-            if (input.value.trim() !== key) {
-                if (catalogLookupKeys.get(input) === key) {
+            if (input.value.trim() !== searchValue) {
+                if (catalogLookupKeys.get(input) === searchValue) {
                     catalogLookupKeys.delete(input);
                 }
 
@@ -130,16 +301,50 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
 
             if (!response.ok) {
                 catalogLookupKeys.delete(input);
-                showLookupMessage(payload.message || 'No se encontró la clave en el catálogo vigente.', true);
+                showLookupMessage(
+                    payload.message
+                        || (lookupType === 'diagonal'
+                            ? 'No se encontró la diagonal en el catálogo vigente.'
+                            : 'No se encontró la clave en el catálogo vigente.'),
+                    true,
+                );
 
                 return;
             }
 
+            if (confirmEmployeeData && payload.data.has_employee_data === true) {
+                const accepted = await confirmEmployeeOccupancy(payload.data);
+
+                if (input.value.trim() !== searchValue || catalogLookupKeys.get(input) !== searchValue) {
+                    return;
+                }
+
+                if (accepted === null) {
+                    catalogLookupKeys.delete(input);
+
+                    return;
+                }
+
+                if (!accepted) {
+                    fieldset.querySelectorAll('[data-plaza-catalog-key], [data-plaza-catalog-diagonal]').forEach((selector) => {
+                        if (selector instanceof HTMLInputElement) {
+                            selector.value = '';
+                            catalogLookupKeys.delete(selector);
+                        }
+                    });
+                    clearCatalogData(fieldset);
+                    showLookupMessage('Selección cancelada. No se cargaron los datos de la plaza.');
+                    input.focus();
+
+                    return;
+                }
+            }
+
             copyCatalogData(fieldset, payload.data);
 
-            showLookupMessage('Se cargaron los datos de plaza y salario del catálogo vigente.');
+            showLookupMessage('Se cargaron los datos de plaza y salario; los datos personales no se copiaron.');
         } catch {
-            if (catalogLookupKeys.get(input) === key) {
+            if (catalogLookupKeys.get(input) === searchValue) {
                 catalogLookupKeys.delete(input);
             }
             showLookupMessage('No se pudo consultar el catálogo. Verifica tu conexión e inténtalo de nuevo.', true);
@@ -147,13 +352,49 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
     };
 
     form.querySelectorAll('[data-plaza-catalog-key]').forEach((input) => {
-        input.addEventListener('change', () => loadCatalogValues(input));
+        input.addEventListener('change', () => {
+            const fieldset = input.closest('fieldset[data-convocatoria-details]');
+            const otherSelector = fieldset?.querySelector(
+                input.hasAttribute('data-plaza-catalog-key')
+                    ? '[data-plaza-catalog-diagonal]'
+                    : '[data-plaza-catalog-key]',
+            );
+
+            if (otherSelector instanceof HTMLInputElement && otherSelector.value.trim() !== '') {
+                otherSelector.value = '';
+                catalogLookupKeys.delete(otherSelector);
+            }
+
+            loadCatalogValues(input);
+        });
         if (
             input.value.trim()
             && !form.hasAttribute('data-automatic-teaching-creation')
             && !form.hasAttribute('data-preserve-catalog-values')
         ) {
-            loadCatalogValues(input);
+            loadCatalogValues(input, 'key', false);
+        }
+    });
+
+    form.querySelectorAll('[data-plaza-catalog-diagonal]').forEach((input) => {
+        input.addEventListener('change', () => {
+            const fieldset = input.closest('fieldset[data-convocatoria-details]');
+            const otherSelector = fieldset?.querySelector(
+                input.hasAttribute('data-plaza-catalog-diagonal')
+                    ? '[data-plaza-catalog-key]'
+                    : '[data-plaza-catalog-diagonal]',
+            );
+
+            if (otherSelector instanceof HTMLInputElement && otherSelector.value.trim() !== '') {
+                otherSelector.value = '';
+                catalogLookupKeys.delete(otherSelector);
+            }
+
+            loadCatalogValues(input, 'diagonal');
+        });
+
+        if (input.value.trim() && !form.hasAttribute('data-preserve-catalog-values')) {
+            loadCatalogValues(input, 'diagonal', false);
         }
     });
 
@@ -166,11 +407,18 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
         });
     }
 
-    const suggestionInputs = form.querySelectorAll('[data-plaza-suggestions]');
+    const suggestionInputs = form.querySelectorAll('[data-plaza-suggestions], [data-diagonal-suggestions]');
 
-    if (suggestionsUrl && suggestionInputs.length > 0) {
+    if ((suggestionsUrl || diagonalSuggestionsUrl) && suggestionInputs.length > 0) {
         suggestionInputs.forEach((suggestionInput) => {
             if (!(suggestionInput instanceof HTMLInputElement)) {
+                return;
+            }
+
+            const isDiagonalInput = suggestionInput.hasAttribute('data-diagonal-suggestions');
+            const suggestionEndpoint = isDiagonalInput ? diagonalSuggestionsUrl : suggestionsUrl;
+
+            if (!suggestionEndpoint) {
                 return;
             }
 
@@ -210,7 +458,7 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
                 }, 0);
             };
             const selectSuggestion = (plaza) => {
-                suggestionInput.value = plaza.clave_presupuestal;
+                suggestionInput.value = isDiagonalInput ? plaza.diagonal : plaza.clave_presupuestal;
                 closeSuggestions();
                 suggestionInput.focus();
                 suggestionInput.dispatchEvent(new Event('change', { bubbles: true }));
@@ -220,7 +468,9 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
                 message.setAttribute('role', 'option');
                 message.setAttribute('aria-disabled', 'true');
                 message.className = 'px-3 py-2 text-sm text-gray-500';
-                message.textContent = 'No se encontraron plazas disponibles.';
+                message.textContent = isDiagonalInput
+                    ? 'No se encontraron diagonales disponibles.'
+                    : 'No se encontraron plazas disponibles.';
                 suggestionPanel.append(message);
                 openSuggestions();
             };
@@ -240,7 +490,7 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
                     activeSuggestionRequest = request;
 
                     try {
-                        const suggestionUrl = new URL(suggestionsUrl, window.location.origin);
+                        const suggestionUrl = new URL(suggestionEndpoint, window.location.origin);
 
                         if (search.length > 0) {
                             suggestionUrl.searchParams.set('q', search);
@@ -268,13 +518,19 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
                         }
 
                         payload.data.forEach((plaza) => {
+                            const primaryValue = isDiagonalInput ? plaza.diagonal : plaza.clave_presupuestal;
                             const button = document.createElement('button');
                             button.type = 'button';
                             button.setAttribute('role', 'option');
                             button.setAttribute('aria-selected', 'false');
                             button.setAttribute(
                                 'aria-label',
-                                [plaza.clave_presupuestal, plaza.descripcion_plaza, plaza.categoria]
+                                [
+                                    primaryValue,
+                                    isDiagonalInput ? plaza.clave_presupuestal : null,
+                                    plaza.descripcion_plaza,
+                                    plaza.categoria,
+                                ]
                                     .filter(Boolean)
                                     .join(', '),
                             );
@@ -284,10 +540,14 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
 
                             const key = document.createElement('span');
                             key.className = 'font-semibold text-gray-900';
-                            key.textContent = plaza.clave_presupuestal;
+                            key.textContent = primaryValue;
                             button.append(key);
 
-                            const description = [plaza.descripcion_plaza, plaza.categoria]
+                            const description = [
+                                isDiagonalInput ? plaza.clave_presupuestal : null,
+                                plaza.descripcion_plaza,
+                                plaza.categoria,
+                            ]
                                 .filter(Boolean)
                                 .join(' · ');
 
@@ -305,11 +565,16 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
                             showNoSuggestions();
                         } else {
                             const exactMatch = payload.data.find(
-                                (plaza) => plaza.clave_presupuestal.trim().toUpperCase() === search.toUpperCase(),
+                                (plaza) => {
+                                    const value = isDiagonalInput ? plaza.diagonal : plaza.clave_presupuestal;
+
+                                    return typeof value === 'string'
+                                        && value.trim().toUpperCase() === search.toUpperCase();
+                                },
                             );
 
                             if (exactMatch) {
-                                loadCatalogValues(suggestionInput);
+                                loadCatalogValues(suggestionInput, isDiagonalInput ? 'diagonal' : 'key');
                             }
                             openSuggestions();
                         }
@@ -605,6 +870,16 @@ const convocatoriaForm = document.querySelector('[data-convocatoria-form]');
 if (convocatoriaForm) {
     const typeControls = convocatoriaForm.querySelectorAll('[data-convocatoria-type]');
     const detailSections = convocatoriaForm.querySelectorAll('[data-convocatoria-details]');
+    convocatoriaForm.querySelectorAll('[data-alternative-checkbox]').forEach((checkbox) => {
+        checkbox.addEventListener('change', () => {
+            const number = checkbox.getAttribute('data-alternative-checkbox');
+            const alternativeInput = convocatoriaForm.querySelector(`[data-alternative-value="${number}"]`);
+
+            if (alternativeInput instanceof HTMLTextAreaElement) {
+                alternativeInput.required = checkbox.checked;
+            }
+        });
+    });
     const openOnlySections = convocatoriaForm.querySelectorAll('[data-open-convocatoria-only]');
     const startDateInput = convocatoriaForm.querySelector('[name="fecha_inicio"]');
     const endDateInput = convocatoriaForm.querySelector('[name="fecha_fin"]');
@@ -613,7 +888,118 @@ if (convocatoriaForm) {
     const generalDeadlineLabel = convocatoriaForm.querySelector('[data-global-deadline-label]');
     const generalDeadlineWarning = convocatoriaForm.querySelector('[data-global-deadline-warning]');
     const isAutoClose = convocatoriaForm.hasAttribute('data-auto-close-end');
-    let endDateWasEdited = Boolean(endDateInput?.value);
+    const isPublicationDrivenCreation = convocatoriaForm.hasAttribute('data-publication-driven-creation');
+    const isEditableAutomaticClosingDate = convocatoriaForm.hasAttribute('data-editable-auto-close-end');
+    const convocatoriaNumberInput = convocatoriaForm.querySelector('[name="numero_convocatoria"]');
+    const numberSuggestionValueInput = convocatoriaForm.querySelector('[name="numero_convocatoria_sugerido"]');
+    const numberSuggestionStatus = convocatoriaForm.querySelector('[data-number-suggestion-status]');
+    const publicationDateForNumber = convocatoriaForm.querySelector('[name="fecha_publicacion"]');
+    const isEditingConvocatoria = convocatoriaForm.hasAttribute('data-editing-convocatoria');
+    const initialClassification = [
+        convocatoriaForm.querySelector('[name="tipo_concurso"]')?.value,
+        convocatoriaForm.querySelector('[name="tipo_personal"]')?.value,
+    ].join('|');
+    const initialConvocatoriaNumber = convocatoriaNumberInput instanceof HTMLInputElement
+        ? convocatoriaNumberInput.value
+        : '';
+    let suggestedConvocatoriaNumber = convocatoriaForm.dataset.numberInitialSuggestion || initialConvocatoriaNumber;
+    let numberWasEdited = initialConvocatoriaNumber.trim().toUpperCase()
+        !== suggestedConvocatoriaNumber.trim().toUpperCase();
+    let activeNumberSuggestionRequest = null;
+    let endDateWasEdited = Boolean(endDateInput?.value) && !isPublicationDrivenCreation;
+
+    const currentClassification = () => [
+        convocatoriaForm.querySelector('[name="tipo_concurso"]')?.value,
+        convocatoriaForm.querySelector('[name="tipo_personal"]')?.value,
+    ].join('|');
+
+    const updateConvocatoriaNumberSuggestion = async () => {
+        if (!(convocatoriaNumberInput instanceof HTMLInputElement)) {
+            return;
+        }
+
+        activeNumberSuggestionRequest?.abort();
+        activeNumberSuggestionRequest = null;
+
+        if (numberWasEdited) {
+            return;
+        }
+
+        if (isEditingConvocatoria && currentClassification() === initialClassification) {
+            convocatoriaNumberInput.value = initialConvocatoriaNumber;
+            suggestedConvocatoriaNumber = initialConvocatoriaNumber;
+
+            if (numberSuggestionValueInput instanceof HTMLInputElement) {
+                numberSuggestionValueInput.value = '';
+            }
+
+            if (numberSuggestionStatus instanceof HTMLElement) {
+                numberSuggestionStatus.hidden = true;
+                numberSuggestionStatus.textContent = '';
+            }
+
+            return;
+        }
+
+        const publicationDate = publicationDateForNumber instanceof HTMLInputElement
+            ? publicationDateForNumber.value
+            : convocatoriaForm.dataset.publicationDate;
+        const tipoConcurso = convocatoriaForm.querySelector('[name="tipo_concurso"]')?.value;
+        const tipoPersonal = convocatoriaForm.querySelector('[name="tipo_personal"]')?.value;
+
+        if (!publicationDate || !tipoConcurso || !tipoPersonal) {
+            return;
+        }
+
+        const request = new AbortController();
+        activeNumberSuggestionRequest = request;
+
+        try {
+            const suggestionUrl = new URL(convocatoriaForm.dataset.numberSuggestionUrl, window.location.origin);
+            suggestionUrl.searchParams.set('fecha_publicacion', publicationDate);
+            suggestionUrl.searchParams.set('tipo_concurso', tipoConcurso);
+            suggestionUrl.searchParams.set('tipo_personal', tipoPersonal);
+            const response = await fetch(suggestionUrl, {
+                headers: { Accept: 'application/json' },
+                signal: request.signal,
+            });
+            const payload = await response.json();
+
+            if (activeNumberSuggestionRequest !== request || numberWasEdited) {
+                return;
+            }
+
+            if (!response.ok || typeof payload.numero_convocatoria !== 'string') {
+                throw new Error('No se pudo obtener un número sugerido válido.');
+            }
+
+            convocatoriaNumberInput.value = payload.numero_convocatoria;
+            suggestedConvocatoriaNumber = payload.numero_convocatoria;
+
+            if (numberSuggestionValueInput instanceof HTMLInputElement) {
+                numberSuggestionValueInput.value = payload.numero_convocatoria;
+            }
+
+            if (numberSuggestionStatus instanceof HTMLElement) {
+                numberSuggestionStatus.hidden = true;
+                numberSuggestionStatus.textContent = '';
+            }
+        } catch (error) {
+            if (error.name === 'AbortError') {
+                return;
+            }
+
+            if (activeNumberSuggestionRequest === request && numberSuggestionStatus instanceof HTMLElement) {
+                numberSuggestionStatus.textContent = 'No se pudo actualizar la sugerencia. Verifica tu conexión e inténtalo de nuevo.';
+                numberSuggestionStatus.hidden = false;
+            }
+        }
+    };
+
+    convocatoriaNumberInput?.addEventListener('input', () => {
+        numberWasEdited = convocatoriaNumberInput.value.trim().toUpperCase()
+            !== suggestedConvocatoriaNumber.trim().toUpperCase();
+    });
 
     const toDateInputValue = (date) => [
         date.getFullYear(),
@@ -663,6 +1049,20 @@ if (convocatoriaForm) {
         }).format(new Date(year, month - 1, day));
     };
 
+    const updateAutomaticClosingDateSummary = () => {
+        const publicationDateField = convocatoriaForm.querySelector('[name="fecha_publicacion"]');
+        const closingDateSummary = convocatoriaForm.querySelector('[data-automatic-closing-date]');
+
+        if (
+            publicationDateField instanceof HTMLInputElement
+            && publicationDateField.value
+            && endDateInput?.value
+            && closingDateSummary
+        ) {
+            closingDateSummary.textContent = `${formatDate(publicationDateField.value)} al ${formatDate(endDateInput.value)}`;
+        }
+    };
+
     const updateClosingDateRules = () => {
         if (!startDateInput || !endDateInput) {
             return;
@@ -708,9 +1108,8 @@ if (convocatoriaForm) {
         }
     };
 
-    if (convocatoriaForm.hasAttribute('data-publication-driven-creation')) {
+    if (isPublicationDrivenCreation) {
         const publicationDateField = convocatoriaForm.querySelector('[name="fecha_publicacion"]');
-        const closingDateSummary = convocatoriaForm.querySelector('[data-automatic-closing-date]');
         const reviewDeadlineSummary = convocatoriaForm.querySelector('[data-automatic-review-deadline]');
 
         const updateAutomaticSchedule = () => {
@@ -725,13 +1124,13 @@ if (convocatoriaForm) {
 
             const closingDate = addWeekdays(publicationDateField.value, 10);
             const reviewDeadline = addCalendarDays(publicationDateField.value, 60);
+            if (!isEditableAutomaticClosingDate || !endDateWasEdited) {
+                endDateInput.value = closingDate;
+            }
             startDateInput.value = publicationDateField.value;
-            endDateInput.value = closingDate;
             convocatoriaForm.dataset.publicationDate = publicationDateField.value;
 
-            if (closingDateSummary) {
-                closingDateSummary.textContent = `${formatDate(publicationDateField.value)} al ${formatDate(closingDate)}`;
-            }
+            updateAutomaticClosingDateSummary();
 
             if (reviewDeadlineSummary) {
                 reviewDeadlineSummary.textContent = formatDate(reviewDeadline);
@@ -740,13 +1139,23 @@ if (convocatoriaForm) {
             updateClosingDateRules();
         };
 
+        if (
+            isEditableAutomaticClosingDate
+            && publicationDateField instanceof HTMLInputElement
+            && endDateInput?.value
+        ) {
+            endDateWasEdited = endDateInput.value !== addWeekdays(publicationDateField.value, 10);
+        }
+
         publicationDateField?.addEventListener('change', updateAutomaticSchedule);
+        publicationDateField?.addEventListener('change', updateConvocatoriaNumberSuggestion);
         updateAutomaticSchedule();
     }
 
     if (startDateInput && endDateInput) {
         endDateInput.addEventListener('change', () => {
             endDateWasEdited = true;
+            updateAutomaticClosingDateSummary();
             updateClosingDateRules();
         });
 
@@ -788,9 +1197,14 @@ if (convocatoriaForm) {
 
         updateConvocatoriaDetails();
         updateClosingDateRules();
+        updateConvocatoriaNumberSuggestion();
     }));
     updateConvocatoriaDetails();
     updateClosingDateRules();
+
+    if (!isEditingConvocatoria) {
+        updateConvocatoriaNumberSuggestion();
+    }
 }
 
 const deleteModal = document.querySelector('[data-delete-modal]');

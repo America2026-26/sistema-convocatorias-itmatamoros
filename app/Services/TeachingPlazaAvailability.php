@@ -132,6 +132,112 @@ class TeachingPlazaAvailability
     /**
      * @return list<string>
      */
+    public function unavailableDiagonals(
+        string $personnelType,
+        ?Convocatoria $excludingConvocatoria = null,
+    ): array {
+        $unavailableDiagonals = [];
+        $legacyBudgetKeys = [];
+        $legacyPositionCodes = [];
+        $convocatorias = Convocatoria::query()
+            ->where('tipo_personal', $personnelType)
+            ->where('estatus', 'Activa')
+            ->whereDate('fecha_fin', '>=', today())
+            ->when(
+                $excludingConvocatoria !== null,
+                fn ($query) => $query->where('id', '<>', $excludingConvocatoria->getKey()),
+            )
+            ->get(['detalles_especificos']);
+
+        foreach ($convocatorias as $convocatoria) {
+            $details = $convocatoria->detalles_especificos ?? [];
+            $diagonal = $details['diagonal'] ?? null;
+
+            if (is_string($diagonal) && trim($diagonal) !== '') {
+                $unavailableDiagonals[] = $diagonal;
+
+                continue;
+            }
+
+            $budgetKey = $details['clave_presupuestal'] ?? null;
+
+            if (is_string($budgetKey) && trim($budgetKey) !== '') {
+                $legacyBudgetKeys[] = $budgetKey;
+            }
+
+            if ($personnelType === CatalogoPlaza::PERSONNEL_TEACHING) {
+                foreach ((array) ($details['plazas_seleccionadas'] ?? []) as $positionCode) {
+                    if (
+                        is_string($positionCode)
+                        && array_key_exists($positionCode, Convocatoria::TEACHING_POSITIONS)
+                    ) {
+                        $legacyPositionCodes[] = $positionCode;
+                    }
+                }
+            }
+        }
+
+        $userType = $personnelType === CatalogoPlaza::PERSONNEL_TEACHING
+            ? 'aspirante_docente'
+            : 'aspirante_no_docente';
+        $users = User::query()
+            ->where('role', User::ROLE_USER)
+            ->where('tipo_usuario', $userType)
+            ->get(['diagonal', 'clave_presupuestal', 'plaza_jornada']);
+
+        foreach ($users as $user) {
+            if (is_string($user->diagonal) && trim($user->diagonal) !== '') {
+                $unavailableDiagonals[] = $user->diagonal;
+
+                continue;
+            }
+
+            if ($personnelType === CatalogoPlaza::PERSONNEL_TEACHING) {
+                $positionCode = $this->positionCodeFromBudgetKey((string) $user->plaza_jornada);
+
+                if ($positionCode !== null) {
+                    $legacyPositionCodes[] = $positionCode;
+                }
+            }
+
+            if (is_string($user->clave_presupuestal) && trim($user->clave_presupuestal) !== '') {
+                $legacyBudgetKeys[] = $user->clave_presupuestal;
+            }
+        }
+
+        $legacyBudgetKeys = array_values(array_unique(array_map(
+            static fn (string $key): string => mb_strtoupper(trim($key)),
+            $legacyBudgetKeys,
+        )));
+        $legacyPositionCodes = array_values(array_unique($legacyPositionCodes));
+
+        if ($legacyBudgetKeys !== [] || $legacyPositionCodes !== []) {
+            $legacyPlazas = CatalogoPlaza::query()
+                ->where('tipo_personal', $personnelType)
+                ->whereNotNull('diagonal')
+                ->where(function ($query) use ($legacyBudgetKeys, $legacyPositionCodes): void {
+                    if ($legacyBudgetKeys !== []) {
+                        $query->whereIn('clave_presupuestal', $legacyBudgetKeys);
+                    }
+
+                    foreach ($legacyPositionCodes as $positionCode) {
+                        $query->orWhere('clave_presupuestal', 'like', '%'.$positionCode.'%');
+                    }
+                })
+                ->pluck('diagonal')
+                ->all();
+            $unavailableDiagonals = [...$unavailableDiagonals, ...$legacyPlazas];
+        }
+
+        return array_values(array_unique(array_map(
+            static fn (string $diagonal): string => mb_strtoupper(trim($diagonal)),
+            array_filter($unavailableDiagonals, static fn (mixed $diagonal): bool => is_string($diagonal)),
+        )));
+    }
+
+    /**
+     * @return list<string>
+     */
     public function availableBudgetKeys(
         string $personnelType,
         ?Convocatoria $excludingConvocatoria = null,
@@ -146,6 +252,7 @@ class TeachingPlazaAvailability
             ->orderBy('clave_presupuestal')
             ->pluck('clave_presupuestal')
             ->reject(static fn (string $key): bool => in_array(mb_strtoupper($key), $unavailableKeys, true))
+            ->unique()
             ->values()
             ->all();
     }

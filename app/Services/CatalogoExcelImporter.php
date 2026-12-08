@@ -19,25 +19,65 @@ class CatalogoExcelImporter
     public function parsePlazas(UploadedFile $file): array
     {
         $columns = [
-            'categoria' => 'categoria',
+            'ur' => 'ur',
             'clave_presupuestal' => 'clave_presupuestal',
+            'diagonales' => 'diagonal',
             'descripcion_de_la_plaza' => 'descripcion_plaza',
+            'categoria' => 'categoria',
             'horas_de_la_plaza' => 'horas_plaza',
-            'dias_de_trabajo' => 'dias_trabajo',
-            'horario_de_labores' => 'horario_labores',
+            'adscripcion' => 'adscripcion',
+            'departamento_de_adscripcion' => 'departamento_adscripcion',
             'area_de_conocimiento' => 'area_conocimiento',
             'disciplina_del_area_de_conocimiento' => 'disciplina_area_conocimiento',
             'asignaturas' => 'asignaturas',
-            'adscripcion' => 'adscripcion',
-            'departamento_de_adscripcion' => 'departamento_adscripcion',
+            'dias_de_trabajo' => 'dias_trabajo',
+            'horario_de_labores' => 'horario_labores',
+            'periodo_de_contratacion' => 'periodo_contratacion',
             'perfil_academico_requerido' => 'perfil_academico_requerido',
             'requisitos_reglamentarios_aplicables' => 'requisitos_reglamentarios',
-            'periodo_de_contratacion' => 'periodo_contratacion',
+            'generales' => 'generales',
+            'alternativai' => 'alternativa_i',
+            'alternativaii' => 'alternativa_ii',
+            'tipoalternativa' => 'tipo_alternativa',
+            'nombre' => 'nombre',
+            'rfc' => 'rfc',
+            'curp' => 'curp',
         ];
 
-        $rows = $this->readRows($file, 'archivo_plazas', $columns, ['periodo_de_contratacion']);
+        $rows = $this->readRows($file, 'archivo_plazas', $columns, ['periodo_de_contratacion'], true);
+        $diagonales = [];
 
-        return array_map(function (array $row): array {
+        return array_map(function (array $row, int $index) use (&$diagonales): array {
+            $datosPersonales = $this->personalData($row, 'archivo_plazas', $index + 2);
+            $tipoAlternativa = preg_replace('/\s+/', '', trim($row['tipo_alternativa'] ?? ''));
+            $alternativaI = $this->nullableText($row['alternativa_i'] ?? '');
+            $alternativaII = $this->nullableText($row['alternativa_ii'] ?? '');
+
+            if (! in_array($tipoAlternativa, ['1', '2', '1,2'], true)) {
+                throw ValidationException::withMessages([
+                    'archivo_plazas' => 'La columna TipoAlternativa de la fila '.($index + 2).' debe contener 1, 2 o 1,2.',
+                ]);
+            }
+
+            $requiereAlternativaI = in_array($tipoAlternativa, ['1', '1,2'], true);
+            $requiereAlternativaII = in_array($tipoAlternativa, ['2', '1,2'], true);
+
+            if (
+                ($requiereAlternativaI !== ($alternativaI !== null))
+                || ($requiereAlternativaII !== ($alternativaII !== null))
+            ) {
+                throw ValidationException::withMessages([
+                    'archivo_plazas' => 'Las columnas AlternativaI y alternativaII de la fila '.($index + 2).' deben coincidir con TipoAlternativa.',
+                ]);
+            }
+
+            if (isset($diagonales[$datosPersonales['diagonal']])) {
+                throw ValidationException::withMessages([
+                    'archivo_plazas' => 'La diagonal '.$datosPersonales['diagonal'].' está duplicada en la fila '.($index + 2).'.',
+                ]);
+            }
+
+            $diagonales[$datosPersonales['diagonal']] = true;
             $assignments = array_values(array_filter(
                 array_map('trim', preg_split('/(?:\r\n|\r|\n|;|,|\|)+/u', $row['asignaturas'] ?? '') ?: []),
                 static fn (string $assignment): bool => $assignment !== '',
@@ -51,6 +91,8 @@ class CatalogoExcelImporter
             }
 
             return [
+                ...$datosPersonales,
+                'ur' => $this->nullableText($row['ur'] ?? ''),
                 'clave_presupuestal' => $this->normalizeKey($row['clave_presupuestal'] ?? ''),
                 'categoria' => $this->nullableText($row['categoria'] ?? ''),
                 'descripcion_plaza' => $this->nullableText($row['descripcion_plaza'] ?? ''),
@@ -65,8 +107,12 @@ class CatalogoExcelImporter
                 'perfil_academico_requerido' => $this->nullableText($row['perfil_academico_requerido'] ?? ''),
                 'requisitos_reglamentarios' => $this->nullableText($row['requisitos_reglamentarios'] ?? ''),
                 'periodo_contratacion' => $this->nullableText($row['periodo_contratacion'] ?? ''),
+                'generales' => $this->nullableText($row['generales'] ?? ''),
+                'alternativa_i' => $alternativaI,
+                'alternativa_ii' => $alternativaII,
+                'tipo_alternativa' => $tipoAlternativa,
             ];
-        }, $rows);
+        }, $rows, array_keys($rows));
     }
 
     /**
@@ -77,6 +123,10 @@ class CatalogoExcelImporter
         $columns = [
             'categoria' => 'categoria',
             'clave_presupuestal' => 'clave_presupuestal',
+            'nombre' => 'nombre',
+            'rfc' => 'rfc',
+            'curp' => 'curp',
+            'diagonales' => 'diagonal',
             'descripcion_de_la_plaza' => 'descripcion_plaza',
             'grupo_del_puesto' => 'grupo_puesto',
             'horas_de_la_plaza' => 'horas_plaza',
@@ -94,28 +144,43 @@ class CatalogoExcelImporter
             'archivo_plazas_no_docentes',
             $columns,
             ['periodo_de_contratacion'],
+            true,
         );
+        $diagonales = [];
 
-        return array_map(fn (array $row): array => [
-            'clave_presupuestal' => $this->normalizeKey($row['clave_presupuestal'] ?? ''),
-            'categoria' => $this->nullableText($row['categoria'] ?? ''),
-            'descripcion_plaza' => $this->nullableText($row['descripcion_plaza'] ?? ''),
-            'grupo_puesto' => $this->nullableText($row['grupo_puesto'] ?? ''),
-            'horas_plaza' => $this->nullableText($row['horas_plaza'] ?? ''),
-            'dias_trabajo' => $this->nullableText($row['dias_trabajo'] ?? ''),
-            'horario_labores' => $this->nullableText($row['horario_labores'] ?? ''),
-            'area_conocimiento' => null,
-            'disciplina_area_conocimiento' => null,
-            'asignaturas' => [],
-            'adscripcion' => $this->nullableText($row['adscripcion'] ?? ''),
-            'departamento_adscripcion' => $this->nullableText($row['departamento_adscripcion'] ?? ''),
-            'perfil_academico_requerido' => null,
-            'requisitos_reglamentarios' => null,
-            'periodo_contratacion' => $this->nullableText($row['periodo_contratacion'] ?? ''),
-            'escolaridad_minima' => $this->nullableText($row['escolaridad_minima'] ?? ''),
-            'competencias' => $this->nullableText($row['competencias'] ?? ''),
-            'requisitos_ingreso' => $this->nullableText($row['requisitos_ingreso'] ?? ''),
-        ], $rows);
+        return array_map(function (array $row, int $index) use (&$diagonales): array {
+            $datosPersonales = $this->personalData($row, 'archivo_plazas_no_docentes', $index + 2);
+
+            if (isset($diagonales[$datosPersonales['diagonal']])) {
+                throw ValidationException::withMessages([
+                    'archivo_plazas_no_docentes' => 'La diagonal '.$datosPersonales['diagonal'].' está duplicada en la fila '.($index + 2).'.',
+                ]);
+            }
+
+            $diagonales[$datosPersonales['diagonal']] = true;
+
+            return [
+                ...$datosPersonales,
+                'clave_presupuestal' => $this->normalizeKey($row['clave_presupuestal'] ?? ''),
+                'categoria' => $this->nullableText($row['categoria'] ?? ''),
+                'descripcion_plaza' => $this->nullableText($row['descripcion_plaza'] ?? ''),
+                'grupo_puesto' => $this->nullableText($row['grupo_puesto'] ?? ''),
+                'horas_plaza' => $this->nullableText($row['horas_plaza'] ?? ''),
+                'dias_trabajo' => $this->nullableText($row['dias_trabajo'] ?? ''),
+                'horario_labores' => $this->nullableText($row['horario_labores'] ?? ''),
+                'area_conocimiento' => null,
+                'disciplina_area_conocimiento' => null,
+                'asignaturas' => [],
+                'adscripcion' => $this->nullableText($row['adscripcion'] ?? ''),
+                'departamento_adscripcion' => $this->nullableText($row['departamento_adscripcion'] ?? ''),
+                'perfil_academico_requerido' => null,
+                'requisitos_reglamentarios' => null,
+                'periodo_contratacion' => $this->nullableText($row['periodo_contratacion'] ?? ''),
+                'escolaridad_minima' => $this->nullableText($row['escolaridad_minima'] ?? ''),
+                'competencias' => $this->nullableText($row['competencias'] ?? ''),
+                'requisitos_ingreso' => $this->nullableText($row['requisitos_ingreso'] ?? ''),
+            ];
+        }, $rows, array_keys($rows));
     }
 
     /**
@@ -169,6 +234,7 @@ class CatalogoExcelImporter
         string $input,
         array $columns,
         array $optionalHeaders = [],
+        bool $allowDuplicateBudgetKeys = false,
     ): array {
         $spreadsheet = null;
 
@@ -247,13 +313,15 @@ class CatalogoExcelImporter
                 }
 
                 $normalizedKey = mb_strtoupper($key);
-                if (isset($keys[$normalizedKey])) {
+                if (! $allowDuplicateBudgetKeys && isset($keys[$normalizedKey])) {
                     throw ValidationException::withMessages([
                         $input => 'La clave presupuestal '.$key.' está duplicada en la fila '.$rowNumber.'.',
                     ]);
                 }
 
-                $keys[$normalizedKey] = true;
+                if (! $allowDuplicateBudgetKeys) {
+                    $keys[$normalizedKey] = true;
+                }
                 $row['clave_presupuestal'] = $key;
                 $rows[] = $row;
             }
@@ -297,6 +365,40 @@ class CatalogoExcelImporter
     private function normalizeKey(string $key): string
     {
         return mb_strtoupper(trim($key));
+    }
+
+    /**
+     * @param  array<string, string>  $row
+     * @return array{nombre: ?string, rfc: ?string, curp: ?string, diagonal: string}
+     */
+    private function personalData(array $row, string $input, int $rowNumber): array
+    {
+        $nombre = $this->nullableText($row['nombre'] ?? '');
+        $rfc = $this->normalizeKey($row['rfc'] ?? '');
+        $curp = $this->normalizeKey($row['curp'] ?? '');
+        $diagonal = $this->normalizeKey($row['diagonal'] ?? '');
+        $sinPersonaAsignada = $nombre === null && $rfc === '' && $curp === '';
+        $datosPersonalesCompletos = $nombre !== null
+            && mb_strlen($nombre) <= 200
+            && preg_match('/^[A-Z0-9]{12,13}$/D', $rfc) === 1
+            && preg_match('/^[A-Z0-9]{18}$/D', $curp) === 1;
+
+        if (
+            (! $sinPersonaAsignada && ! $datosPersonalesCompletos)
+            || $diagonal === ''
+            || mb_strlen($diagonal) > 100
+        ) {
+            throw ValidationException::withMessages([
+                $input => 'La fila '.$rowNumber.' debe tener NOMBRE, RFC y CURP completos, o dejar los tres vacíos para indicar una plaza vacante; la DIAGONAL es obligatoria y debe ser válida.',
+            ]);
+        }
+
+        return [
+            'nombre' => $nombre,
+            'rfc' => $rfc === '' ? null : $rfc,
+            'curp' => $curp === '' ? null : $curp,
+            'diagonal' => $diagonal,
+        ];
     }
 
     private function nullableText(string $value): ?string

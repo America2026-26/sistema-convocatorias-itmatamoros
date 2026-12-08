@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Hidden(['password', 'remember_token', 'sexo'])]
+#[Hidden(['password', 'remember_token', 'sexo', 'rfc', 'curp', 'diagonal'])]
 class User extends Authenticatable
 {
     public const ROLE_USER = 'usuario';
@@ -78,6 +78,7 @@ class User extends Authenticatable
         'apellido_materno',
         'curp',
         'rfc',
+        'diagonal',
         'tipo_usuario',
         'plaza_jornada',
         'clave_presupuestal',

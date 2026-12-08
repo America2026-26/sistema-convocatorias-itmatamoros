@@ -60,6 +60,7 @@
                 'tipoConcurso' => $selectedTypes['tipo_concurso'],
                 'tipoPersonal' => $selectedTypes['tipo_personal'],
                 'convocatoria' => null,
+                'numeroConvocatoriaSugerido' => $numeroConvocatoriaSugerido,
             ])
         @endif
     </section>

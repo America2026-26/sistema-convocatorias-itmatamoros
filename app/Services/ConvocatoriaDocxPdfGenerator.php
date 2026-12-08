@@ -128,7 +128,7 @@ class ConvocatoriaDocxPdfGenerator
             $xpath,
             'Lugar y Fecha',
             $this->detail($details, 'lugar_emision', 'Lugar')
-                .', '.$issueDate->copy()->locale('es')->translatedFormat('j \\d\\e F \\d\\e Y'),
+                .', '.$this->formatSpanishDate($issueDate),
         );
         $this->replaceParagraphContaining(
             $xpath,
@@ -304,24 +304,29 @@ class ConvocatoriaDocxPdfGenerator
         $closingDate = Carbon::parse($convocatoria->fecha_fin);
         $receptionStart = Carbon::parse($details['fecha_recepcion_inicio'] ?? $convocatoria->fecha_inicio);
         $receptionEnd = Carbon::parse($details['fecha_recepcion_fin'] ?? $closingDate);
+        $validityStart = $convocatoria->tipo_concurso === ConvocatoriaPlantilla::TYPE_CLOSED
+            ? Carbon::parse($convocatoria->fecha_inicio)
+            : $issueDate;
+        $validityEnd = Carbon::parse(
+            $details['fecha_fin_vigencia']
+                ?? ($convocatoria->tipo_concurso === ConvocatoriaPlantilla::TYPE_CLOSED
+                    ? $closingDate
+                    : ($details['fecha_limite_dictamenes'] ?? $issueDate->copy()->addDays(60))),
+        );
         $receptionText = isset($details['lugar_recepcion']) || isset($details['horario_recepcion'])
             ? $this->detail(
                 $details,
                 'lugar_recepcion',
                 $this->detail($details, 'lugar_emision', 'Lugar por definir'),
-            ).', del '.$receptionStart->format('d/m/Y')
-                .' al '.$receptionEnd->format('d/m/Y')
+            ).', del '.$this->formatSpanishDate($receptionStart)
+                .' al '.$this->formatSpanishDate($receptionEnd)
                 .', horario: '.$this->detail($details, 'horario_recepcion', 'Por definir')
-            : 'Del '.Carbon::parse($convocatoria->fecha_inicio)->format('d/m/Y')
-                .' al '.$closingDate->format('d/m/Y');
+            : 'Del '.$this->formatSpanishDate(Carbon::parse($convocatoria->fecha_inicio))
+                .' al '.$this->formatSpanishDate($closingDate);
         $this->replaceValueInLabeledRow(
             $xpath,
             'PERIODO DE VIGENCIA DE LA CONVOCATORIA',
-            $this->detail(
-                $details,
-                'periodo_vigencia',
-                'Del '.$issueDate->format('d/m/Y').' al '.$issueDate->copy()->addDays(60)->format('d/m/Y'),
-            ),
+            'Del '.$this->formatSpanishDate($validityStart).' al '.$this->formatSpanishDate($validityEnd),
         );
         $this->replaceValueInLabeledRow(
             $xpath,
@@ -378,11 +383,17 @@ class ConvocatoriaDocxPdfGenerator
             ?? $issueDate->copy()->addDays(60);
         $validityEnd = $details['fecha_fin_vigencia']
             ?? ($isClosed ? $convocatoria->fecha_fin : $deadline);
-        $validityPeriod = $details['periodo_vigencia']
-            ?? ($isClosed
-                ? Carbon::parse($convocatoria->fecha_inicio)->format('d/m/Y')
-                    .' al '.Carbon::parse($convocatoria->fecha_fin)->format('d/m/Y')
-                : $issueDate->format('d/m/Y').' al '.$issueDate->copy()->addDays(60)->format('d/m/Y'));
+        $validityStart = $isClosed
+            ? Carbon::parse($convocatoria->fecha_inicio)
+            : $issueDate;
+        $validityEnd = Carbon::parse(
+            $details['fecha_fin_vigencia']
+                ?? ($isClosed
+                    ? $convocatoria->fecha_fin
+                    : ($details['fecha_limite_dictamenes'] ?? $issueDate->copy()->addDays(60))),
+        );
+        $validityPeriod = 'Del '.$this->formatSpanishDate($validityStart)
+            .' al '.$this->formatSpanishDate($validityEnd);
         $contractPeriod = $isTeaching
             ? $this->detail(
                 $details,
@@ -403,9 +414,10 @@ class ConvocatoriaDocxPdfGenerator
             ',',
         );
         $hours = $this->detail($details, 'horas', '');
-        if ($hours !== '' && preg_match('/\bhora(?:s)?\b/iu', $hours) !== 1) {
-            $hours .= ' horas';
-        }
+        $hoursValue = preg_match('/^\s*(\d+(?:[.,]\d+)?)/u', $hours, $hoursMatches) === 1
+            ? $hoursMatches[1]
+            : $hours;
+        $formattedTeachingHours = $this->formatJornada($hours);
 
         return [
             'lugar_emision' => $this->detail($details, 'lugar_emision', 'Lugar por definir'),
@@ -414,7 +426,7 @@ class ConvocatoriaDocxPdfGenerator
                 'localidad_instituto',
                 $this->detail($details, 'lugar_emision', 'Matamoros, Tamaulipas'),
             ),
-            'fecha_emision' => $issueDate->copy()->locale('es')->translatedFormat('j \\d\\e F \\d\\e Y'),
+            'fecha_emision' => $this->formatSpanishDate($issueDate),
             'tipo_personal' => $convocatoria->tipo_personal,
             'tipo_concurso' => $convocatoria->tipo_concurso,
             'titulo' => $convocatoria->titulo,
@@ -433,6 +445,8 @@ class ConvocatoriaDocxPdfGenerator
                 $this->detail($details, 'grupo_puesto', 'No especificado'),
             ),
             'clave_presupuestal' => $this->detail($details, 'clave_presupuestal', 'No especificada'),
+            'ur' => $this->detail($details, 'ur', 'No especificada'),
+            'diagonal' => $this->detail($details, 'diagonal', 'No especificada'),
             'descripcion_plaza' => $this->detail($details, 'descripcion_plaza', 'No especificada'),
             'categoria_nivel' => $this->detail(
                 $details,
@@ -460,7 +474,12 @@ class ConvocatoriaDocxPdfGenerator
             ),
             'salario' => '$'.$salary,
             'salario_mensual' => '$'.$salary,
-            'horas' => $hours,
+            'horas' => $hoursValue,
+            'jornada' => $this->detail($details, 'jornada', $formattedTeachingHours),
+            'hora_inicio_m' => $this->detail($details, 'hora_inicio_m', '12:00'),
+            'hora_fin_m' => $this->detail($details, 'hora_fin_m', '14:00'),
+            'hora_inicio_v' => $this->detail($details, 'hora_inicio_v', '16:00'),
+            'hora_fin_v' => $this->detail($details, 'hora_fin_v', '19:00'),
             'area_conocimiento' => $this->detail($details, 'area_conocimiento', ''),
             'area_materia' => $this->detail($details, 'area_materia', ''),
             'asignaturas' => implode(', ', array_filter((array) ($details['asignaturas'] ?? []), 'is_string')),
@@ -472,6 +491,9 @@ class ConvocatoriaDocxPdfGenerator
             'competencias' => $this->detail($details, 'competencias', ''),
             'perfil_academico' => $this->detail($details, 'perfil_academico', ''),
             'requisitos_reglamentarios' => $this->detail($details, 'requisitos_reglamentarios', ''),
+            'generales' => $this->detail($details, 'generales', ''),
+            'alternativa1' => $this->alternativeValue($details, '1'),
+            'alternativa2' => $this->alternativeValue($details, '2'),
             'periodo_contratacion' => $contractPeriod,
             'requisitos_ingreso' => $entryRequirements,
             'lugar_recepcion' => $this->detail(
@@ -479,20 +501,21 @@ class ConvocatoriaDocxPdfGenerator
                 'lugar_recepcion',
                 $this->detail($details, 'lugar_emision', 'Lugar por definir'),
             ),
-            'periodo_recepcion' => $receptionStart->format('d/m/Y').' al '.$receptionEnd->format('d/m/Y'),
+            'periodo_recepcion' => $this->formatSpanishDate($receptionStart)
+                .' al '.$this->formatSpanishDate($receptionEnd),
             'horario_recepcion' => $this->detail($details, 'horario_recepcion', 'Por definir'),
             'periodo_vigencia' => $validityPeriod,
             'pruebas_evaluacion' => $isTeaching
                 ? implode('; ', Convocatoria::EVALUATION_TESTS)
                 : 'Evaluación conforme al perfil, la escolaridad, las competencias y los requisitos de ingreso del puesto.',
             'requisitos_especificos' => (string) ($convocatoria->requisitos_especificos ?? ''),
-            'fecha_inicio' => Carbon::parse($convocatoria->fecha_inicio)->format('d/m/Y'),
-            'fecha_fin' => Carbon::parse($convocatoria->fecha_fin)->format('d/m/Y'),
-            'fecha_limite_dictamenes' => Carbon::parse($deadline)->format('d/m/Y'),
+            'fecha_inicio' => $this->formatSpanishDate(Carbon::parse($convocatoria->fecha_inicio)),
+            'fecha_fin' => $this->formatSpanishDate(Carbon::parse($convocatoria->fecha_fin)),
+            'fecha_limite_dictamenes' => $this->formatSpanishDate(Carbon::parse($deadline)),
             'fecha_evaluacion' => 'Se notificará oportunamente',
             'hora_evaluacion' => 'Se notificará oportunamente',
             'lugar_evaluacion' => 'Se informará por medios oficiales',
-            'fecha_fin_vigencia' => Carbon::parse($validityEnd)->format('d/m/Y'),
+            'fecha_fin_vigencia' => $this->formatSpanishDate($validityEnd),
             'documentacion_obligatoria' => $this->detail($details, 'documentacion_obligatoria', ''),
             'fecha_resultados' => 'Se notificará por medios oficiales',
             'nombre_director' => $this->detail($details, 'nombre_director', ''),
@@ -506,6 +529,29 @@ class ConvocatoriaDocxPdfGenerator
                 $this->detail($details, 'documentacion_obligatoria', ''),
             ),
         ];
+    }
+
+    private function formatSpanishDate(\DateTimeInterface|string $date): string
+    {
+        return Carbon::parse($date)
+            ->locale('es')
+            ->translatedFormat('j \\d\\e F \\d\\e Y');
+    }
+
+    private function formatJornada(string $hours): string
+    {
+        if (preg_match('/^\s*(\d+(?:[.,]\d+)?)\s*(?:horas?|hrs?)?\s*$/iu', $hours, $matches) !== 1) {
+            return $hours;
+        }
+
+        $numericHours = (float) str_replace(',', '.', $matches[1]);
+        if ($numericHours >= 20) {
+            return '00.0';
+        }
+
+        $formattedHours = number_format($numericHours, 1, '.', '');
+
+        return $numericHours < 10 ? '0'.$formattedHours : $formattedHours;
     }
 
     private function replaceNextRowValue(DOMXPath $xpath, string $label, string $value): void
@@ -761,6 +807,31 @@ class ConvocatoriaDocxPdfGenerator
         return is_scalar($value) && trim((string) $value) !== ''
             ? trim((string) $value)
             : $fallback;
+    }
+
+    /**
+     * @param  array<string, mixed>  $details
+     */
+    private function alternativeValue(array $details, string $number): string
+    {
+        $field = 'alternativa'.$number;
+
+        if (array_key_exists('alternativas_seleccionadas', $details)) {
+            $selectedAlternatives = array_map(
+                'strval',
+                is_array($details['alternativas_seleccionadas'])
+                    ? $details['alternativas_seleccionadas']
+                    : [],
+            );
+
+            return in_array($number, $selectedAlternatives, true)
+                ? $this->detail($details, $field, 'Por definir')
+                : 'No aplica.';
+        }
+
+        return (string) ($details['tipo_alternativa'] ?? '') === $number
+            ? $this->detail($details, 'alternativa', 'Por definir')
+            : 'No aplica.';
     }
 
     private function activeTemplatePath(string $tipoConcurso): string

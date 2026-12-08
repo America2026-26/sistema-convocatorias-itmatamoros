@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Model;
 
+#[Hidden(['nombre', 'rfc', 'curp', 'diagonal'])]
 class CatalogoPlaza extends Model
 {
     public const PERSONNEL_TEACHING = 'Docente';
@@ -13,6 +15,10 @@ class CatalogoPlaza extends Model
     protected $fillable = [
         'tipo_personal',
         'clave_presupuestal',
+        'nombre',
+        'rfc',
+        'curp',
+        'diagonal',
         'categoria',
         'descripcion_plaza',
         'grupo_puesto',
@@ -30,6 +36,12 @@ class CatalogoPlaza extends Model
         'escolaridad_minima',
         'competencias',
         'requisitos_ingreso',
+        'ur',
+        'generales',
+        'alternativa',
+        'alternativa_i',
+        'alternativa_ii',
+        'tipo_alternativa',
     ];
 
     protected function casts(): array

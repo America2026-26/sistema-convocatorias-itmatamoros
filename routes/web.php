@@ -207,6 +207,10 @@ Route::middleware('auth')->group(function () {
             ->name('catalogos-excel.guide');
         Route::get('/informacion-complementaria/plazas/sugerencias', [CatalogoExcelController::class, 'suggestions'])
             ->name('catalogos-excel.plazas.suggestions');
+        Route::get('/informacion-complementaria/plazas/diagonales/sugerencias', [CatalogoExcelController::class, 'diagonalSuggestions'])
+            ->name('catalogos-excel.plazas.diagonal.suggestions');
+        Route::get('/informacion-complementaria/plazas/diagonal/{diagonal}', [CatalogoExcelController::class, 'lookupByDiagonal'])
+            ->name('catalogos-excel.plazas.diagonal.lookup');
         Route::get('/informacion-complementaria/plazas/{clave}', [CatalogoExcelController::class, 'lookup'])
             ->name('catalogos-excel.plazas.lookup');
         Route::get('/informacion-complementaria/{archivo}/xlsx', [CatalogoExcelController::class, 'downloadXlsx'])
@@ -215,6 +219,8 @@ Route::middleware('auth')->group(function () {
             ->name('catalogos-excel.pdf');
         Route::get('/informacion-complementaria/{archivo}/descargar', [CatalogoExcelController::class, 'download'])
             ->name('catalogos-excel.download');
+        Route::get('/convocatorias/sugerencia-numero', [AdminConvocatoriaController::class, 'numberSuggestion'])
+            ->name('convocatorias.number-suggestion');
         Route::resource('convocatorias', AdminConvocatoriaController::class)
             ->except('show');
         Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');

@@ -10,15 +10,25 @@ use App\Models\Convocatoria;
 use App\Services\OneDriveDocumentStorage;
 use App\Services\TeachingPlazaAvailability;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use InvalidArgumentException;
+use RuntimeException;
 
 class ConvocatoriaController extends Controller
 {
+    private const CONVOCATORIA_PREFIXES = [
+        'Abierta|Docente' => 'CAD',
+        'Abierta|No docente' => 'CAND',
+        'Cerrada|Docente' => 'CCD',
+        'Cerrada|No docente' => 'CCND',
+    ];
+
     public function index(): View
     {
         return view('admin.convocatorias.index', [
@@ -47,6 +57,30 @@ class ConvocatoriaController extends Controller
 
         return view('admin.convocatorias.create', [
             'selectedTypes' => $selectedTypes,
+            'numeroConvocatoriaSugerido' => $selectedTypes === null
+                ? null
+                : $this->nextConvocatoriaNumber(
+                    $selectedTypes['tipo_concurso'],
+                    $selectedTypes['tipo_personal'],
+                    today()->toDateString(),
+                ),
+        ]);
+    }
+
+    public function numberSuggestion(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'tipo_concurso' => ['required', Rule::in(['Abierta', 'Cerrada'])],
+            'tipo_personal' => ['required', Rule::in(['Docente', 'No docente'])],
+            'fecha_publicacion' => ['required', 'date'],
+        ]);
+
+        return response()->json([
+            'numero_convocatoria' => $this->nextConvocatoriaNumber(
+                $data['tipo_concurso'],
+                $data['tipo_personal'],
+                Carbon::parse($data['fecha_publicacion'])->toDateString(),
+            ),
         ]);
     }
 
@@ -56,6 +90,20 @@ class ConvocatoriaController extends Controller
         $actor = $request->user();
 
         DB::transaction(function () use ($data, $actor): void {
+            $this->lockConvocatoriaNumberSequence();
+            $numeroConvocatoria = $data['numero_convocatoria']
+                ?? $this->nextConvocatoriaNumber(
+                    $data['tipo_concurso'],
+                    $data['tipo_personal'],
+                    $data['fecha_publicacion'],
+                );
+            $this->ensureConvocatoriaNumberIsAvailable(
+                $numeroConvocatoria,
+                $data['tipo_concurso'],
+            );
+            $data['numero_convocatoria'] = $numeroConvocatoria;
+            $data['detalles_especificos']['numero_convocatoria'] = $numeroConvocatoria;
+
             $convocatoria = Convocatoria::create([
                 ...$data,
                 'created_by' => $actor->id,
@@ -87,8 +135,25 @@ class ConvocatoriaController extends Controller
         $actor = $request->user();
 
         DB::transaction(function () use ($data, $convocatoria, $actor): void {
+            $this->lockConvocatoriaNumberSequence();
             $convocatoria = Convocatoria::query()->lockForUpdate()->findOrFail($convocatoria->id);
             $before = $this->auditableAttributes($convocatoria);
+            $numeroConvocatoria = $data['numero_convocatoria']
+                ?? $this->nextConvocatoriaNumber(
+                    $data['tipo_concurso'],
+                    $data['tipo_personal'],
+                    $convocatoria->fecha_publicacion?->toDateString()
+                        ?? $data['fecha_publicacion']
+                        ?? today()->toDateString(),
+                );
+            $this->ensureConvocatoriaNumberIsAvailable(
+                $numeroConvocatoria,
+                $data['tipo_concurso'],
+                $convocatoria->id,
+            );
+
+            $data['numero_convocatoria'] = $numeroConvocatoria;
+            $data['detalles_especificos']['numero_convocatoria'] = $numeroConvocatoria;
             $convocatoria->update($data);
 
             AuditLog::record('convocatoria.updated', $actor, null, [
@@ -220,16 +285,24 @@ class ConvocatoriaController extends Controller
             'tipo_personal' => ['required', Rule::in(['Docente', 'No docente'])],
         ]);
         $isNewConvocatoria = $convocatoria === null;
+        $requestedDetails = array_replace([
+            'hora_inicio_m' => '12:00',
+            'hora_fin_m' => '14:00',
+            'hora_inicio_v' => '16:00',
+            'hora_fin_v' => '19:00',
+        ], (array) $request->input('detalles', []));
+        $request->merge(['detalles' => $requestedDetails]);
+        $requestedDiagonal = $requestedDetails['diagonal'] ?? null;
+        $usesDiagonalLookup = is_string($requestedDiagonal) && trim($requestedDiagonal) !== '';
         $isAutomaticTeachingCreation = $isNewConvocatoria
             && $classification['tipo_personal'] === 'Docente'
-            && $classification['tipo_concurso'] === 'Abierta'
-            && array_key_exists(
-                'horario_recepcion',
-                (array) $request->input('detalles', []),
-            );
+            && $classification['tipo_concurso'] === 'Abierta';
 
         if ($isNewConvocatoria) {
-            $this->preparePublicationDrivenCreation($request);
+            $this->preparePublicationDrivenCreation(
+                $request,
+                $classification['tipo_personal'],
+            );
         }
 
         if ($isAutomaticTeachingCreation) {
@@ -240,33 +313,60 @@ class ConvocatoriaController extends Controller
         $detailRules = $this->detailRules(
             $classification['tipo_personal'],
             $classification['tipo_concurso'],
-            $plazaAvailability->unavailablePositionCodes($convocatoria),
-            $plazaAvailability->unavailableBudgetKeys($classification['tipo_personal'], $convocatoria),
+            $usesDiagonalLookup ? [] : $plazaAvailability->unavailablePositionCodes($convocatoria),
+            $usesDiagonalLookup ? [] : $plazaAvailability->unavailableBudgetKeys($classification['tipo_personal'], $convocatoria),
+            $plazaAvailability->unavailableDiagonals($classification['tipo_personal'], $convocatoria),
         );
-        if ($isAutomaticTeachingCreation) {
-            $detailRules['horario_recepcion'] = ['required', 'string', 'max:150'];
+        $numeroConvocatoriaRecibido = $request->input('numero_convocatoria');
+        if ($numeroConvocatoriaRecibido !== null && ! is_string($numeroConvocatoriaRecibido)) {
+            throw ValidationException::withMessages([
+                'numero_convocatoria' => 'El número de convocatoria debe ser texto.',
+            ]);
+        }
+        $numeroConvocatoriaSolicitado = mb_strtoupper(trim($numeroConvocatoriaRecibido ?? ''));
+        $numeroConvocatoriaSugeridoRecibido = $request->input('numero_convocatoria_sugerido');
+        $numeroConvocatoriaSugerido = is_string($numeroConvocatoriaSugeridoRecibido)
+            ? mb_strtoupper(trim($numeroConvocatoriaSugeridoRecibido))
+            : '';
+        $request->merge([
+            'numero_convocatoria' => $numeroConvocatoriaSolicitado === ''
+                ? null
+                : $numeroConvocatoriaSolicitado,
+        ]);
+        $clasificacionCambio = $convocatoria !== null
+            && (
+                $convocatoria->tipo_concurso !== $classification['tipo_concurso']
+                || $convocatoria->tipo_personal !== $classification['tipo_personal']
+            );
+        $numeroNoModificado = $convocatoria !== null
+            && $numeroConvocatoriaSolicitado !== ''
+            && $numeroConvocatoriaSolicitado === mb_strtoupper(trim($convocatoria->numero_convocatoria ?? ''));
+        $numeroDebeGenerarse = $numeroConvocatoriaSolicitado === ''
+            || (
+                $numeroConvocatoriaSugerido !== ''
+                && $numeroConvocatoriaSolicitado === $numeroConvocatoriaSugerido
+                && ($convocatoria === null || $clasificacionCambio)
+            )
+            || ($clasificacionCambio && $numeroNoModificado);
+        $reglaNumeroUnico = Rule::unique('convocatorias', 'numero_convocatoria')
+            ->where('tipo_concurso', $classification['tipo_concurso']);
+        if ($convocatoria !== null) {
+            $reglaNumeroUnico->ignore($convocatoria->id);
+        }
+        $reglasNumeroConvocatoria = ['nullable', 'string', 'max:50'];
+        if (! $numeroDebeGenerarse) {
+            $reglasNumeroConvocatoria[] = $reglaNumeroUnico;
         }
         $allowedDetails = array_unique(array_map(
             static fn (string $attribute): string => explode('.', $attribute)[0],
             array_keys($detailRules),
         ));
-        if (is_string($request->input('numero_convocatoria'))) {
-            $request->merge([
-                'numero_convocatoria' => mb_strtoupper(trim($request->input('numero_convocatoria'))),
-            ]);
-        }
-        $numberUniqueRule = Rule::unique('convocatorias', 'numero_convocatoria')
-            ->where('tipo_concurso', $classification['tipo_concurso']);
-        if ($convocatoria !== null) {
-            $numberUniqueRule->ignore($convocatoria->id);
-        }
-
         $data = $request->validate(
             [
                 ...($convocatoria === null ? [] : [
                     'titulo' => ['required', 'string', 'max:255'],
                 ]),
-                'numero_convocatoria' => ['required', 'string', 'max:50', $numberUniqueRule],
+                'numero_convocatoria' => $reglasNumeroConvocatoria,
                 'lugar' => ['required', 'string', 'max:255'],
                 'fecha_inicio' => ['required', 'date'],
                 'fecha_fin' => ['nullable', 'date', 'after_or_equal:fecha_inicio'],
@@ -285,15 +385,58 @@ class ConvocatoriaController extends Controller
                 ),
             ],
             [
-                'numero_convocatoria.required' => 'El número de convocatoria es obligatorio.',
-                'numero_convocatoria.unique' => 'El número ya está registrado para otra convocatoria del mismo tipo.',
+                'numero_convocatoria.unique' => 'Ese número ya está asignado a otra convocatoria.',
                 'detalles.plazas_seleccionadas.max' => 'Cada convocatoria corresponde a un solo perfil de puesto y sus condiciones. Crea una convocatoria distinta para cada perfil o condición diferente.',
                 'detalles.plazas_seleccionadas.*.not_in' => 'La plaza identificada por la clave presupuestal (:input) ya está asignada o está ocupada.',
                 'detalles.clave_presupuestal.not_in' => 'La clave presupuestal ya está asignada a otra convocatoria activa o pertenece a una cuenta registrada.',
+                'detalles.diagonal.not_in' => 'La diagonal ya está asignada a otra convocatoria activa o pertenece a una cuenta registrada.',
             ],
         );
+        $selectedAlternatives = (array) ($data['detalles']['alternativas_seleccionadas'] ?? []);
+
+        foreach ([
+            '1' => 'alternativa1',
+            '2' => 'alternativa2',
+        ] as $alternative => $field) {
+            if (
+                in_array($alternative, $selectedAlternatives, true)
+                && trim((string) ($data['detalles'][$field] ?? '')) === ''
+            ) {
+                throw ValidationException::withMessages([
+                    'detalles.'.$field => 'El texto es obligatorio cuando se aplica esta alternativa.',
+                ]);
+            }
+        }
+
+        if (! $numeroDebeGenerarse && ! $numeroNoModificado) {
+            $prefix = self::CONVOCATORIA_PREFIXES[$classification['tipo_concurso'].'|'.$classification['tipo_personal']];
+            $publicationYear = Carbon::parse(
+                $data['fecha_publicacion']
+                    ?? $convocatoria?->fecha_publicacion?->toDateString()
+                    ?? today()->toDateString(),
+            )->format('Y');
+            $expectedNumberPattern = '/^'.preg_quote($prefix, '/').'(?=\d*[1-9])\d{3,}\/'.$publicationYear.'$/';
+
+            if (preg_match($expectedNumberPattern, $numeroConvocatoriaSolicitado) !== 1) {
+                throw ValidationException::withMessages([
+                    'numero_convocatoria' => "El número debe tener el formato {$prefix}001/{$publicationYear} y corresponder al tipo seleccionado.",
+                ]);
+            }
+        }
+        $data['numero_convocatoria'] = $numeroDebeGenerarse
+            ? null
+            : ($numeroNoModificado
+                ? $convocatoria?->numero_convocatoria
+                : $numeroConvocatoriaSolicitado);
         $details = $data['detalles'];
-        $details['numero_convocatoria'] = $data['numero_convocatoria'];
+        if ($convocatoria === null) {
+            $publicationDate = Carbon::parse($data['fecha_publicacion'])->toDateString();
+            $closingDate = Carbon::parse($data['fecha_fin'])->toDateString();
+            $details['fecha_recepcion_inicio'] = $publicationDate;
+            $details['fecha_recepcion_fin'] = $closingDate;
+            $details['periodo_vigencia'] = Carbon::parse($publicationDate)->format('d/m/Y')
+                .' al '.Carbon::parse($closingDate)->format('d/m/Y');
+        }
         $details['lugar_emision'] = trim($data['lugar']);
         $details['localidad_instituto'] = 'Matamoros, Tamaulipas';
         $details['instituto'] = trim($data['lugar']);
@@ -362,6 +505,64 @@ class ConvocatoriaController extends Controller
         ];
     }
 
+    private function nextConvocatoriaNumber(
+        string $tipoConcurso,
+        string $tipoPersonal,
+        string $fechaPublicacion,
+    ): string {
+        $prefix = self::CONVOCATORIA_PREFIXES[$tipoConcurso.'|'.$tipoPersonal]
+            ?? throw new InvalidArgumentException('La clasificación no tiene un prefijo de convocatoria asignado.');
+        $year = Carbon::parse($fechaPublicacion)->format('Y');
+
+        $pattern = '/^'.preg_quote($prefix, '/').'(\d+)\/'.$year.'$/';
+        $latestSequence = Convocatoria::query()
+            ->where('tipo_concurso', $tipoConcurso)
+            ->where('tipo_personal', $tipoPersonal)
+            ->where('numero_convocatoria', 'like', $prefix.'%/'.$year)
+            ->pluck('numero_convocatoria')
+            ->reduce(function (int $latest, string $number) use ($pattern): int {
+                if (preg_match($pattern, $number, $matches) !== 1) {
+                    return $latest;
+                }
+
+                return max($latest, (int) $matches[1]);
+            }, 0);
+
+        return $prefix.str_pad((string) ($latestSequence + 1), 3, '0', STR_PAD_LEFT).'/'.$year;
+    }
+
+    private function lockConvocatoriaNumberSequence(): void
+    {
+        $lock = DB::table('convocatoria_numero_locks')
+            ->where('id', 1)
+            ->lockForUpdate()
+            ->first();
+
+        if ($lock === null) {
+            throw new RuntimeException('No se encontró el bloqueo de numeración de convocatorias.');
+        }
+    }
+
+    private function ensureConvocatoriaNumberIsAvailable(
+        string $numeroConvocatoria,
+        string $tipoConcurso,
+        ?int $convocatoriaId = null,
+    ): void {
+        $query = Convocatoria::query()
+            ->where('tipo_concurso', $tipoConcurso)
+            ->where('numero_convocatoria', $numeroConvocatoria)
+            ->when(
+                $convocatoriaId !== null,
+                fn ($query) => $query->where('id', '!=', $convocatoriaId),
+            );
+
+        if ($query->exists()) {
+            throw ValidationException::withMessages([
+                'numero_convocatoria' => 'Ese número ya está asignado a otra convocatoria.',
+            ]);
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $details
      */
@@ -375,7 +576,7 @@ class ConvocatoriaController extends Controller
         return mb_substr(implode(' - ', $parts), 0, 255);
     }
 
-    private function preparePublicationDrivenCreation(Request $request): void
+    private function preparePublicationDrivenCreation(Request $request, string $tipoPersonal): void
     {
         $input = $request->validate([
             'lugar' => ['required', 'string', 'max:255'],
@@ -384,16 +585,19 @@ class ConvocatoriaController extends Controller
         $publicationDate = Carbon::parse($input['fecha_publicacion'])->startOfDay();
         $closingDate = $publicationDate->copy()->addWeekdays(10);
         $reviewDeadline = $publicationDate->copy()->addDays(60);
+        $requestedClosingDate = $tipoPersonal === 'No docente'
+            ? $request->input('fecha_fin') ?: $closingDate->toDateString()
+            : $closingDate->toDateString();
         $details = (array) $request->input('detalles', []);
 
         $request->merge([
             'fecha_inicio' => $publicationDate->toDateString(),
-            'fecha_fin' => $closingDate->toDateString(),
+            'fecha_fin' => $requestedClosingDate,
             'fecha_publicacion' => $publicationDate->toDateString(),
             'detalles' => array_replace($details, [
                 'lugar_recepcion' => 'TecNM de Matamoros',
                 'fecha_recepcion_inicio' => $publicationDate->toDateString(),
-                'fecha_recepcion_fin' => $closingDate->toDateString(),
+                'fecha_recepcion_fin' => $requestedClosingDate,
                 'periodo_vigencia' => $publicationDate->format('d/m/Y').' al '.$closingDate->format('d/m/Y'),
                 'fecha_fin_vigencia' => $reviewDeadline->toDateString(),
                 'fecha_limite_dictamenes' => $reviewDeadline->toDateString(),
@@ -406,9 +610,32 @@ class ConvocatoriaController extends Controller
         TeachingPlazaAvailability $plazaAvailability,
     ): void {
         $input = $request->validate([
-            'detalles.clave_presupuestal' => ['required', 'string', 'max:100'],
+            'detalles.diagonal' => ['nullable', 'string', 'max:100'],
+            'detalles.clave_presupuestal' => ['nullable', 'string', 'max:100'],
         ]);
-        $budgetKey = mb_strtoupper(trim($input['detalles']['clave_presupuestal']));
+        $diagonal = mb_strtoupper(trim($input['detalles']['diagonal'] ?? ''));
+        $budgetKey = mb_strtoupper(trim($input['detalles']['clave_presupuestal'] ?? ''));
+        $plaza = null;
+
+        if ($diagonal !== '') {
+            $plaza = CatalogoPlaza::query()
+                ->where('tipo_personal', CatalogoPlaza::PERSONNEL_TEACHING)
+                ->where('diagonal', $diagonal)
+                ->first();
+
+            if ($plaza === null) {
+                throw ValidationException::withMessages([
+                    'detalles.diagonal' => 'Selecciona una diagonal existente en el catálogo vigente.',
+                ]);
+            }
+
+            $budgetKey = $plaza->clave_presupuestal;
+        } elseif ($budgetKey === '') {
+            throw ValidationException::withMessages([
+                'detalles.clave_presupuestal' => 'Introduce una diagonal o una clave presupuestal.',
+            ]);
+        }
+
         $positionCode = $plazaAvailability->positionCodeFromBudgetKey($budgetKey);
 
         if ($positionCode === null) {
@@ -417,15 +644,19 @@ class ConvocatoriaController extends Controller
             ]);
         }
 
-        if (in_array($positionCode, $plazaAvailability->unavailablePositionCodes(), true)) {
+        if (
+            $diagonal === ''
+            && in_array($positionCode, $plazaAvailability->unavailablePositionCodes(), true)
+        ) {
             throw ValidationException::withMessages([
                 'detalles.clave_presupuestal' => 'La plaza ya está ocupada o asignada a otra convocatoria activa.',
             ]);
         }
 
-        $plaza = CatalogoPlaza::query()
+        $plaza ??= CatalogoPlaza::query()
             ->where('tipo_personal', CatalogoPlaza::PERSONNEL_TEACHING)
             ->where('clave_presupuestal', $budgetKey)
+            ->orderBy('id')
             ->first();
 
         if ($plaza === null) {
@@ -442,6 +673,7 @@ class ConvocatoriaController extends Controller
 
         $details = array_replace($details, [
             'clave_presupuestal' => $plaza->clave_presupuestal,
+            'diagonal' => $plaza->diagonal,
             'plazas_seleccionadas' => [$positionCode],
             'horario_recepcion' => $details['horario_recepcion'] ?? 'Por definir',
             'pruebas_evaluacion' => Convocatoria::EVALUATION_TESTS,
@@ -461,9 +693,13 @@ class ConvocatoriaController extends Controller
         string $tipoConcurso,
         array $reservedPlazaCodes,
         array $reservedBudgetKeys,
+        array $reservedDiagonals,
     ): array {
         $catalogFieldRules = [
             'clave_presupuestal' => ['nullable', 'string', 'max:100'],
+            'diagonal' => ['nullable', 'string', 'max:100', Rule::notIn($reservedDiagonals)],
+            'ur' => ['nullable', 'string', 'max:100'],
+            'jornada' => ['nullable', 'string', 'max:50'],
             'descripcion_plaza' => ['nullable', 'string', 'max:500'],
             'horas' => ['nullable', 'string', 'max:50'],
             'jornada_dias' => ['nullable', 'string', 'max:150'],
@@ -477,6 +713,10 @@ class ConvocatoriaController extends Controller
             'perfil_academico' => ['nullable', 'string', 'max:5000'],
             'requisitos_reglamentarios' => ['nullable', 'string', 'max:5000'],
             'periodo_contratacion' => ['nullable', 'string', 'max:255'],
+            'hora_inicio_m' => ['required', 'date_format:H:i'],
+            'hora_fin_m' => ['required', 'date_format:H:i'],
+            'hora_inicio_v' => ['required', 'date_format:H:i'],
+            'hora_fin_v' => ['required', 'date_format:H:i'],
             'lugar_recepcion' => ['nullable', 'string', 'max:255'],
             'fecha_recepcion_inicio' => ['nullable', 'date'],
             'fecha_recepcion_fin' => ['nullable', 'date'],
@@ -513,6 +753,11 @@ class ConvocatoriaController extends Controller
                 'departamento_adscripcion' => ['required', 'string', 'max:255'],
                 'perfil_academico' => ['required', 'string', 'max:5000'],
                 'requisitos_reglamentarios' => ['required', 'string', 'max:5000'],
+                'generales' => ['nullable', 'string', 'max:5000'],
+                'alternativas_seleccionadas' => ['nullable', 'array', 'min:1', 'max:2'],
+                'alternativas_seleccionadas.*' => ['required', 'string', 'distinct:strict', Rule::in(['1', '2'])],
+                'alternativa1' => ['nullable', 'string', 'max:5000'],
+                'alternativa2' => ['nullable', 'string', 'max:5000'],
                 'pruebas_evaluacion' => ['sometimes', 'array', 'min:1'],
                 'pruebas_evaluacion.*' => ['required', Rule::in(Convocatoria::EVALUATION_TESTS)],
                 'documentacion_obligatoria' => ['required', 'string', 'max:5000'],
@@ -540,6 +785,10 @@ class ConvocatoriaController extends Controller
                 'descripcion_plaza' => ['required', 'string', 'max:500'],
                 'salario' => ['required', 'numeric', 'min:0', 'max:9999999999'],
                 'horas' => ['required', 'string', 'max:50'],
+                'alternativas_seleccionadas' => ['nullable', 'array', 'min:1', 'max:2'],
+                'alternativas_seleccionadas.*' => ['required', 'string', 'distinct:strict', Rule::in(['1', '2'])],
+                'alternativa1' => ['nullable', 'string', 'max:5000'],
+                'alternativa2' => ['nullable', 'string', 'max:5000'],
                 'fecha_fin_vigencia' => ['required', 'date'],
                 'fecha_limite_dictamenes' => ['required', 'date'],
             ],
@@ -589,14 +838,33 @@ class ConvocatoriaController extends Controller
             return;
         }
 
+        $diagonal = $details['diagonal'] ?? null;
+        $usesDiagonalLookup = is_string($diagonal) && trim($diagonal) !== '';
         $budgetKey = $details['clave_presupuestal'] ?? null;
 
-        if (! is_string($budgetKey) || trim($budgetKey) === '') {
+        if (! $usesDiagonalLookup && (! is_string($budgetKey) || trim($budgetKey) === '')) {
             return;
         }
 
-        $key = mb_strtoupper(trim($budgetKey));
         $personnelType = $classification['tipo_personal'];
+        if ($usesDiagonalLookup) {
+            $plaza = CatalogoPlaza::query()
+                ->where('tipo_personal', $personnelType)
+                ->where('diagonal', mb_strtoupper(trim($diagonal)))
+                ->first();
+
+            if ($plaza === null) {
+                throw ValidationException::withMessages([
+                    'detalles.diagonal' => 'Selecciona una diagonal existente en el catálogo vigente.',
+                ]);
+            }
+
+            $key = mb_strtoupper(trim($plaza->clave_presupuestal));
+        } else {
+            $key = mb_strtoupper(trim($budgetKey));
+            $plaza = null;
+        }
+
         if ($classification['tipo_personal'] === 'Docente') {
             $positionCode = $plazaAvailability->positionCodeFromBudgetKey($key);
             $existingKey = data_get($convocatoria?->detalles_especificos, 'clave_presupuestal');
@@ -625,9 +893,10 @@ class ConvocatoriaController extends Controller
             ]);
         }
 
-        $plaza = CatalogoPlaza::query()
+        $plaza ??= CatalogoPlaza::query()
             ->where('tipo_personal', $personnelType)
             ->where('clave_presupuestal', $key)
+            ->orderBy('id')
             ->first();
 
         if ($plaza === null) {
@@ -646,13 +915,77 @@ class ConvocatoriaController extends Controller
             return;
         }
 
+        $details['clave_presupuestal'] = $plaza->clave_presupuestal;
+        $details['diagonal'] = $plaza->diagonal;
         $categoryField = match ([$classification['tipo_personal'], $classification['tipo_concurso']]) {
             ['Docente', 'Cerrada'] => 'categoria_aspirada',
             ['No docente', 'Cerrada'] => 'categoria_vacante',
             default => 'categoria_nivel',
         };
+        $alternativeI = $plaza->alternativa_i;
+        $alternativeII = $plaza->alternativa_ii;
+        $legacyAlternativeType = (string) $plaza->tipo_alternativa;
+
+        if (($alternativeI === null || trim($alternativeI) === '') && $legacyAlternativeType === '1') {
+            $alternativeI = $plaza->alternativa;
+        }
+
+        if (($alternativeII === null || trim($alternativeII) === '') && $legacyAlternativeType === '2') {
+            $alternativeII = $plaza->alternativa;
+        }
+
+        $availableAlternatives = array_filter([
+            '1' => is_string($alternativeI) && trim($alternativeI) !== '' ? $alternativeI : null,
+            '2' => is_string($alternativeII) && trim($alternativeII) !== '' ? $alternativeII : null,
+        ]);
+        $selectionWasSubmitted = $request->input('alternativas_seleccionadas_present') === '1';
+        $selectionFieldWasSubmitted = array_key_exists('alternativas_seleccionadas', $details);
+        $submittedSelections = $details['alternativas_seleccionadas'] ?? [];
+
+        if ($submittedSelections !== null && $submittedSelections !== [] && ! is_array($submittedSelections)) {
+            throw ValidationException::withMessages([
+                'detalles.alternativas_seleccionadas' => 'Selecciona opciones válidas para las alternativas.',
+            ]);
+        }
+
+        $selectedAlternatives = [];
+
+        foreach ((array) $submittedSelections as $selection) {
+            if (! is_string($selection) || ! in_array($selection, ['1', '2'], true)) {
+                throw ValidationException::withMessages([
+                    'detalles.alternativas_seleccionadas' => 'Selecciona opciones válidas para las alternativas.',
+                ]);
+            }
+
+            $selectedAlternatives[] = $selection;
+        }
+
+        if (! $selectionWasSubmitted && ! $selectionFieldWasSubmitted) {
+            $selectedAlternatives = array_keys($availableAlternatives);
+        } elseif ($availableAlternatives !== []) {
+            if ($selectedAlternatives === []) {
+                throw ValidationException::withMessages([
+                    'detalles.alternativas_seleccionadas' => 'Selecciona al menos una alternativa disponible.',
+                ]);
+            }
+
+            if (array_diff($selectedAlternatives, array_keys($availableAlternatives)) !== []) {
+                throw ValidationException::withMessages([
+                    'detalles.alternativas_seleccionadas' => 'Solo puedes seleccionar alternativas con texto disponible en el catálogo.',
+                ]);
+            }
+        }
+
+        if ($selectedAlternatives !== []) {
+            $details['alternativas_seleccionadas'] = $selectedAlternatives;
+        } else {
+            unset($details['alternativas_seleccionadas']);
+        }
+
         $catalogValues = [
             'clave_presupuestal' => $plaza->clave_presupuestal,
+            'diagonal' => $plaza->diagonal,
+            'ur' => $plaza->ur,
             $categoryField => $plaza->categoria,
             'descripcion_plaza' => $plaza->descripcion_plaza,
             'grupo_puesto' => $plaza->grupo_puesto,
@@ -670,6 +1003,9 @@ class ConvocatoriaController extends Controller
             'escolaridad_minima' => $plaza->escolaridad_minima,
             'competencias' => $plaza->competencias,
             'requisitos_ingreso' => $plaza->requisitos_ingreso,
+            'generales' => $plaza->generales,
+            'alternativa1' => $alternativeI ?? 'No aplica.',
+            'alternativa2' => $alternativeII ?? 'No aplica.',
         ];
         $catalogValues = array_filter(
             $catalogValues,
@@ -678,7 +1014,7 @@ class ConvocatoriaController extends Controller
 
         if ($classification['tipo_personal'] === 'No docente' && $classification['tipo_concurso'] === 'Abierta') {
             $workSchedule = implode(' · ', array_filter([
-                $plaza->horas_plaza ? $plaza->horas_plaza.' horas' : null,
+                $plaza->horas_plaza ? $plaza->horas_plaza : null,
                 $plaza->dias_trabajo,
                 $plaza->horario_labores,
             ]));
@@ -699,13 +1035,34 @@ class ConvocatoriaController extends Controller
 
         $isAutomaticTeachingCreation = $convocatoria === null
             && $classification['tipo_personal'] === 'Docente'
-            && $classification['tipo_concurso'] === 'Abierta'
-            && array_key_exists('horario_recepcion', $details);
+            && $classification['tipo_concurso'] === 'Abierta';
         $allowsCatalogOverrides = $isAutomaticTeachingCreation || $classification['tipo_concurso'] === 'Cerrada';
         if ($allowsCatalogOverrides) {
             $catalogDetails = $catalogValues;
 
             foreach ($details as $field => $value) {
+                if (
+                    $isAutomaticTeachingCreation
+                    && array_key_exists($field, $catalogValues)
+                    && is_string($value)
+                    && mb_strtolower(trim($value)) === 'por definir'
+                ) {
+                    continue;
+                }
+
+                if (
+                    $isAutomaticTeachingCreation
+                    && $field === 'asignaturas'
+                    && array_key_exists('asignaturas', $catalogValues)
+                    && is_array($value)
+                ) {
+                    $value = array_values(array_filter(
+                        $value,
+                        static fn (mixed $subject): bool => ! is_string($subject)
+                            || mb_strtolower(trim($subject)) !== 'por definir',
+                    ));
+                }
+
                 if ($value !== null && $value !== '' && $value !== []) {
                     $catalogDetails[$field] = $value;
                 }
@@ -739,6 +1096,45 @@ class ConvocatoriaController extends Controller
 
             if (! array_key_exists('asignaturas', $catalogDetails)) {
                 $catalogDetails['asignaturas'] = ['Por definir'];
+            }
+        }
+        if (
+            $classification['tipo_personal'] === 'Docente'
+            && $classification['tipo_concurso'] === 'Abierta'
+            && $plaza !== null
+        ) {
+            $submittedUr = $details['ur'] ?? null;
+            $catalogDetails['ur'] = is_string($submittedUr) && trim($submittedUr) !== ''
+                ? $submittedUr
+                : $plaza->ur;
+
+            foreach (['generales'] as $field) {
+                if ($plaza->{$field} !== null && $plaza->{$field} !== '') {
+                    $catalogDetails[$field] = $plaza->{$field};
+                }
+            }
+        }
+
+        if ($classification['tipo_personal'] === 'Docente') {
+            foreach ([
+                'alternativa1' => $alternativeI,
+                'alternativa2' => $alternativeII,
+            ] as $field => $catalogValue) {
+                $submittedValue = $details[$field] ?? null;
+                $alternativeNumber = $field === 'alternativa1' ? '1' : '2';
+                $isSelected = in_array($alternativeNumber, $selectedAlternatives, true);
+                $isNoAplica = is_string($submittedValue)
+                    && mb_strtolower(trim($submittedValue)) === 'no aplica.';
+
+                $catalogDetails[$field] = is_string($submittedValue)
+                    && trim($submittedValue) !== ''
+                    && ! ($isSelected && $isNoAplica)
+                    ? $submittedValue
+                    : ($catalogValue ?? 'No aplica.');
+            }
+
+            if ($selectedAlternatives !== []) {
+                $catalogDetails['alternativas_seleccionadas'] = $selectedAlternatives;
             }
         }
 

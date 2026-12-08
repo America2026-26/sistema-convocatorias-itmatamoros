@@ -1,0 +1,426 @@
+GUIA DE ARCHIVOS DEL SISTEMA DE CONVOCATORIAS
+==============================================
+
+Alcance
+-------
+Esta guia describe el nucleo de codigo propio: app/, routes/, resources/views/,
+database/ y tests/. Se excluyen dependencias de vendor/, archivos compilados,
+configuracion y recursos estaticos; esos elementos se mantienen fuera de esta
+primera guia para que el inventario sea manejable. Las migraciones documentan la
+estructura y evolucion de las tablas; no sustituyen la consulta al esquema real
+de la base de datos configurada.
+
+Como leer el proyecto
+---------------------
+Una peticion web entra por routes/web.php, pasa por autenticacion y middleware,
+es atendida por un controlador, consulta modelos y servicios, y finalmente
+responde con una vista Blade o con un archivo privado. Las migraciones crean o
+modifican las tablas. Las pruebas Feature verifican los flujos completos y las
+Unit prueban logica aislada.
+
+1. Aplicacion: app/
+-------------------
+
+Consola y comandos
+- app/Console/Commands/CreateAdminUser.php: crea desde la terminal una cuenta
+  administradora y valida los datos de acceso.
+- app/Console/Commands/MigrateLocalPostulacionDocumentsToOneDrive.php: migra
+  documentos de postulaciones desde almacenamiento local hacia OneDrive.
+
+Controladores HTTP generales
+- app/Http/Controllers/CalendarioController.php: muestra eventos del calendario
+  institucional en formato de pagina o respuesta de datos.
+- app/Http/Controllers/CalendarioEventoController.php: crea, actualiza y elimina
+  eventos del calendario para los perfiles autorizados.
+- app/Http/Controllers/Controller.php: clase base compartida por controladores.
+- app/Http/Controllers/ConvocatoriaPublicController.php: presenta convocatorias
+  disponibles para consulta publica.
+- app/Http/Controllers/DashboardController.php: prepara el panel segun el perfil
+  autenticado.
+- app/Http/Controllers/ExpedienteController.php: muestra el estado del expediente
+  de postulacion del aspirante.
+- app/Http/Controllers/NotificationController.php: lista notificaciones y permite
+  marcarlas como leidas.
+- app/Http/Controllers/PostulacionController.php: permite al aspirante consultar,
+  crear y editar sus postulaciones.
+- app/Http/Controllers/PostulacionDocumentoController.php: entrega documentos de
+  postulacion despues de comprobar acceso.
+- app/Http/Controllers/PostulacionInconformidadController.php: registra y muestra
+  inconformidades de aspirantes.
+- app/Http/Controllers/PostulacionInconformidadDocumentoController.php: entrega
+  archivos relacionados con una inconformidad con acceso autorizado.
+- app/Http/Controllers/ProfileController.php: muestra y actualiza el perfil y las
+  preferencias de cuenta.
+
+Controladores de administracion
+- app/Http/Controllers/Admin/AdminUserController.php: administra cuentas,
+  perfiles y roles de usuario.
+- app/Http/Controllers/Admin/AuditLogController.php: consulta la bitacora de
+  acciones administrativas y de evaluacion.
+- app/Http/Controllers/Admin/CatalogoExcelController.php: importa, consulta por
+  clave presupuestal o diagonal, sugiere plazas disponibles, descarga y elimina
+  versiones de catalogos Excel.
+- app/Http/Controllers/Admin/ConvocatoriaController.php: gestiona convocatorias
+  y valida la sugerencia o correccion manual de sus folios.
+- app/Http/Controllers/Admin/ConvocatoriaPlantillaController.php: administra las
+  plantillas usadas para documentos de convocatorias.
+- app/Http/Controllers/Admin/InconformidadController.php: consulta el seguimiento
+  administrativo de inconformidades sin reemplazar la decision dictaminadora.
+- app/Http/Controllers/Admin/PostulacionController.php: consulta postulaciones y
+  realiza acciones administrativas sobre expedientes.
+- app/Http/Controllers/Admin/ReportController.php: prepara y descarga reportes
+  administrativos.
+
+Controladores de autenticacion
+- app/Http/Controllers/Auth/AuthenticatedSessionController.php: inicia y termina
+  sesiones; permite entrar con correo electronico o diagonal.
+- app/Http/Controllers/Auth/RegisteredUserController.php: valida cuentas nuevas
+  y compara diagonal, nombre, RFC y CURP con el catalogo del perfil.
+
+Controladores de dictaminacion
+- app/Http/Controllers/Dictaminador/ConvocatoriaController.php: permite al
+  dictaminador consultar y gestionar las convocatorias de su espacio de trabajo.
+- app/Http/Controllers/Dictaminador/InconformidadController.php: registra la
+  resolucion de una inconformidad y sus documentos.
+- app/Http/Controllers/Dictaminador/PostulanteController.php: administra la
+  revision de expedientes y decisiones del primer filtro.
+- app/Http/Controllers/Dictaminador/SegundoFiltroController.php: registra
+  resultados del segundo filtro y dictamenes definitivos.
+
+Middleware
+- app/Http/Middleware/EnsureUserHasRole.php: restringe una ruta a los roles
+  indicados.
+
+Modelos Eloquent
+- app/Models/AuditLog.php: representa eventos de auditoria y sus responsables.
+- app/Models/CalendarioEvento.php: representa un evento del calendario.
+- app/Models/CatalogoExcel.php: representa un archivo Excel importado, su version
+  y el nombre visible de cada catalogo.
+- app/Models/CatalogoExcelTipo.php: representa los tipos de catalogo permitidos.
+- app/Models/CatalogoPlaza.php: representa plazas docentes o no docentes, junto
+  con los datos personales y la diagonal asociada.
+- app/Models/CatalogoSalario.php: representa salarios asociados a claves de plaza.
+- app/Models/Convocatoria.php: representa convocatorias, fechas, tipo y detalles.
+- app/Models/ConvocatoriaPlantilla.php: representa plantillas de convocatoria.
+- app/Models/Inconformidad.php: representa una inconformidad y su resolucion.
+- app/Models/Postulacion.php: representa el expediente y sus resultados de filtros.
+- app/Models/PostulacionDocumento.php: representa un documento privado del expediente.
+- app/Models/User.php: representa cuentas, perfiles, roles, diagonales y
+  relaciones del usuario.
+
+Notificaciones
+- app/Notifications/InconformidadActualizada.php: informa cambios o resoluciones
+  de inconformidad.
+- app/Notifications/NuevaPostulacion.php: notifica el registro de una postulacion.
+- app/Notifications/PostulacionActualizada.php: informa cambios del expediente o
+  de su evaluacion.
+- app/Notifications/ReviewerNotificationPrivacy.php: aplica reglas de privacidad
+  al presentar notificaciones de dictaminacion.
+- app/Notifications/SolicitudDevolucionPostulacion.php: notifica una solicitud
+  administrativa para corregir un expediente.
+
+Proveedor
+- app/Providers/AppServiceProvider.php: registra configuraciones y enlaces de
+  servicios de la aplicacion.
+
+Servicios
+- app/Services/AdminActivityReport.php: calcula los datos del reporte de actividad
+  administrativa.
+- app/Services/CatalogoExcelExporter.php: genera descargas XLSX y PDF a partir de
+  catalogos importados.
+- app/Services/CatalogoExcelImporter.php: lee y valida los encabezados, las
+  diagonales y los datos personales de los Excel de plazas y salarios; permite
+  filas vacantes sin NOMBRE, RFC ni CURP, pero mantiene obligatoria la diagonal.
+- app/Services/ConvocatoriaDocxPdfGenerator.php: arma documentos de convocatoria
+  y prepara su salida PDF.
+- app/Services/LibreOfficeDocxPdfConverter.php: convierte documentos DOCX a PDF
+  mediante LibreOffice.
+- app/Services/OneDriveDocumentStorage.php: almacena, consulta y elimina archivos
+  mediante Microsoft Graph/OneDrive.
+- app/Services/TeachingPlazaAvailability.php: calcula plazas y claves
+  presupuestales disponibles para nuevas convocatorias docentes.
+
+2. Rutas
+--------
+- routes/web.php: define paginas, acciones HTTP, nombres de rutas, autenticacion
+  y restricciones por rol.
+- routes/console.php: define comandos y tareas disponibles desde Artisan.
+
+3. Vistas Blade: resources/views/
+---------------------------------
+
+Vistas generales
+- resources/views/dashboard.blade.php: panel general de usuario autenticado.
+- resources/views/welcome.blade.php: pagina inicial publica.
+
+Administracion
+- resources/views/admin/dashboard.blade.php: resumen del panel administrador.
+- resources/views/admin/audit-logs/index.blade.php: tabla paginada de auditoria.
+- resources/views/admin/catalogos-excel/index.blade.php: importa catalogos,
+  muestra la informacion personal docente/no docente y administra su historial.
+- resources/views/admin/catalogos-excel/pdf.blade.php: presenta un catalogo para
+  exportacion a PDF.
+- resources/views/admin/convocatoria-plantillas/index.blade.php: administra
+  plantillas para convocatorias.
+- resources/views/admin/convocatorias/create.blade.php: pagina para crear una
+  convocatoria.
+- resources/views/admin/convocatorias/edit.blade.php: pagina para editar una
+  convocatoria.
+- resources/views/admin/convocatorias/index.blade.php: lista convocatorias
+  administrables.
+- resources/views/admin/convocatorias/_form.blade.php: formulario reutilizado al
+  crear o editar convocatorias, con busqueda prioritaria por diagonal.
+- resources/views/admin/convocatorias/_diagonal-selector.blade.php: campo
+  reutilizable de diagonal con sugerencias para localizar una plaza.
+- resources/views/admin/inconformidades/index.blade.php: listado administrativo
+  de inconformidades.
+- resources/views/admin/inconformidades/show.blade.php: detalle de seguimiento de
+  una inconformidad.
+- resources/views/admin/postulaciones/index.blade.php: listado administrativo de
+  postulaciones.
+- resources/views/admin/reports/pdf.blade.php: formato visual del reporte PDF.
+- resources/views/admin/users/create.blade.php: pagina para crear una cuenta.
+- resources/views/admin/users/edit.blade.php: pagina para editar una cuenta.
+- resources/views/admin/users/index.blade.php: listado y acciones de cuentas.
+- resources/views/admin/users/_form.blade.php: formulario compartido de usuarios.
+
+Autenticacion y calendario
+- resources/views/auth/login.blade.php: formulario de inicio de sesion con correo
+  electronico o diagonal.
+- resources/views/auth/register.blade.php: formulario de registro que solicita
+  una diagonal y datos personales del aspirante.
+- resources/views/calendario/index.blade.php: pagina del calendario.
+- resources/views/calendario/_content.blade.php: contenido reutilizable del
+  calendario y sus eventos.
+
+Componentes reutilizables
+- resources/views/components/back-button.blade.php: boton para regresar a otra
+  pagina.
+- resources/views/components/convocatoria-reviewer-deadline.blade.php: muestra
+  el plazo de consulta o dictaminacion.
+- resources/views/components/plaza-code.blade.php: presenta una clave de plaza.
+- resources/views/components/postulacion-pdf-viewer.blade.php: visor de PDF de
+  postulacion.
+- resources/views/components/convocatorias/page.blade.php: estructura compartida
+  para paginas de convocatorias.
+- resources/views/components/footer/footer.blade.php: pie de pagina.
+- resources/views/components/navbar/navbar.blade.php: navegacion principal.
+
+Convocatorias y espacio dictaminador
+- resources/views/convocatorias/show.blade.php: detalle publico de convocatoria.
+- resources/views/convocatorias/_details.blade.php: seccion reutilizable de
+  detalles de convocatoria.
+- resources/views/convocatorias/templates/docx-preview.blade.php: vista HTML que
+  sirve como base para previsualizar o generar documentos.
+- resources/views/dictaminador/dashboard.blade.php: resumen del espacio del
+  dictaminador.
+- resources/views/dictaminador/convocatorias/index.blade.php: convocatorias
+  disponibles para el dictaminador.
+- resources/views/dictaminador/inconformidades/index.blade.php: cola de
+  inconformidades.
+- resources/views/dictaminador/inconformidades/show.blade.php: detalle y formulario
+  de resolucion de inconformidad.
+- resources/views/dictaminador/postulantes/first-filter.blade.php: interfaz del
+  primer filtro.
+- resources/views/dictaminador/postulantes/index.blade.php: expedientes agrupados
+  para revision.
+- resources/views/dictaminador/postulantes/show.blade.php: detalle de expediente
+  para revisar.
+- resources/views/dictaminador/segundo-filtro/index.blade.php: listado para el
+  segundo filtro.
+- resources/views/dictaminador/segundo-filtro/postulacion.blade.php: formulario
+  para evaluar un expediente en el segundo filtro.
+- resources/views/dictaminador/segundo-filtro/show.blade.php: detalle del
+  expediente y sus resultados de segundo filtro.
+
+Expedientes, notificaciones y perfil
+- resources/views/expediente/estado.blade.php: estado y avance del expediente del
+  aspirante.
+- resources/views/layouts/app.blade.php: estructura HTML compartida de las paginas.
+- resources/views/notifications/index.blade.php: bandeja de notificaciones.
+- resources/views/notifications/show.blade.php: detalle de una notificacion.
+- resources/views/postulaciones/create.blade.php: formulario para iniciar una
+  postulacion.
+- resources/views/postulaciones/edit.blade.php: formulario para actualizar una
+  postulacion.
+- resources/views/postulaciones/index.blade.php: postulaciones del aspirante.
+- resources/views/postulaciones/show.blade.php: detalle de una postulacion.
+- resources/views/profile/settings.blade.php: ajustes de cuenta y preferencias.
+- resources/views/profile/show.blade.php: informacion visible del perfil.
+
+4. Base de datos: database/
+---------------------------
+
+Fabricas y carga inicial
+- database/factories/CalendarioEventoFactory.php: crea eventos de prueba con
+  datos ficticios.
+- database/factories/UserFactory.php: crea usuarios de prueba y sus estados.
+- database/seeders/DatabaseSeeder.php: punto de entrada para datos iniciales.
+- database/.gitignore: evita versionar archivos locales dentro de database/.
+
+Migraciones de autenticacion e infraestructura
+- database/migrations/0001_01_01_000000_create_users_table.php: crea users y
+  password_reset_tokens.
+- database/migrations/0001_01_01_000001_create_cache_table.php: crea cache y
+  cache_locks.
+- database/migrations/0001_01_01_000002_create_jobs_table.php: crea jobs,
+  job_batches y failed_jobs.
+- database/migrations/2026_10_26_054749_add_profile_and_role_fields_to_users_table.php:
+  agrega datos de perfil y rol a users.
+- database/migrations/2026_10_26_060002_add_deleted_at_to_users_table.php:
+  habilita borrado logico de usuarios.
+- database/migrations/2026_10_26_074825_add_profile_photo_path_to_users_table.php:
+  agrega la ruta de foto de perfil.
+- database/migrations/2026_11_12_133238_add_plaza_jornada_to_users_table.php:
+  agrega informacion de plaza y jornada al usuario.
+- database/migrations/2026_11_29_231151_add_sexo_to_users_table.php: agrega el
+  dato de sexo al perfil.
+- database/migrations/2026_12_01_203809_add_clave_presupuestal_to_users_table.php:
+  agrega la clave presupuestal al usuario.
+- database/migrations/2026_10_26_060003_create_notifications_table.php: crea la
+  tabla polimorfica de notificaciones.
+
+Migraciones de convocatorias y postulaciones
+- database/migrations/2026_10_26_060000_create_convocatorias_table.php: crea la
+  tabla principal de convocatorias.
+- database/migrations/2026_10_26_060001_create_postulaciones_table.php: crea la
+  tabla de postulaciones y su relacion con convocatoria y usuario.
+- database/migrations/2026_10_26_060004_add_user_lookup_index_to_postulaciones_table.php:
+  optimiza la busqueda de postulaciones por usuario.
+- database/migrations/2026_10_26_060005_normalize_convocatoria_categories.php:
+  normaliza categorias existentes de convocatorias.
+- database/migrations/2026_11_12_111953_add_detalles_especificos_to_convocatorias_table.php:
+  agrega detalles especificos y requisitos a convocatoria.
+- database/migrations/2026_11_12_114747_create_postulacion_documentos_table.php:
+  crea el registro de documentos por expediente.
+- database/migrations/2026_11_15_104359_add_storage_disk_to_postulacion_files_tables.php:
+  registra el disco de almacenamiento de los archivos.
+- database/migrations/2026_11_23_181349_add_final_filter_fields_to_postulaciones_table.php:
+  agrega resultado y seguimiento del segundo filtro.
+- database/migrations/2026_11_23_201825_add_devolucion_solicitada_en_to_postulaciones_table.php:
+  registra la fecha de solicitud de devolucion de expediente.
+- database/migrations/2026_11_24_140529_add_fecha_publicacion_to_convocatorias_table.php:
+  agrega fecha de publicacion a las convocatorias.
+- database/migrations/2026_11_26_173416_add_definitive_result_fields_to_postulaciones_table.php:
+  agrega campos del resultado y documento definitivo.
+- database/migrations/2026_12_02_011231_add_numero_convocatoria_to_convocatorias_table.php:
+  agrega el numero oficial de convocatoria.
+- database/migrations/2026_12_04_032253_create_convocatoria_numero_locks_table.php:
+  crea el registro de bloqueo que sincroniza la asignacion de folios.
+
+Auditoria, calendario e inconformidades
+- database/migrations/2026_10_26_054750_create_audit_logs_table.php: crea la
+  bitacora de acciones y sus datos asociados.
+- database/migrations/2026_11_14_175933_create_calendario_eventos_table.php:
+  crea la tabla de eventos institucionales.
+- database/migrations/2026_11_23_212256_create_inconformidades_table.php: crea la
+  tabla para solicitudes y resoluciones de inconformidad.
+
+Plantillas y catalogos
+- database/migrations/2026_11_30_001116_create_convocatoria_plantillas_table.php:
+  crea el registro de plantillas de convocatoria.
+- database/migrations/2026_11_30_011639_create_catalogo_excels_table.php: crea
+  el historial de archivos Excel importados y su version vigente.
+- database/migrations/2026_11_30_011640_create_catalogo_plazas_table.php: crea
+  catalogos normalizados de plazas.
+- database/migrations/2026_11_30_011641_create_catalogo_salarios_table.php: crea
+  catalogos de salarios asociados a plazas.
+- database/migrations/2026_11_30_011642_create_catalogo_excel_tipos_table.php:
+  crea el catalogo de tipos de Excel que se pueden importar.
+- database/migrations/2026_12_01_192522_add_periodo_contratacion_to_catalogo_plazas_table.php:
+  agrega el periodo de contratacion a las plazas.
+- database/migrations/2026_12_01_203808_separate_personnel_catalogs.php: separa
+  los datos de catalogos docentes y no docentes.
+- database/migrations/2026_12_04_042339_add_personal_data_to_catalogo_plazas_and_diagonal_to_users_table.php:
+  agrega nombre, RFC, CURP y diagonal a las plazas, y diagonal a las cuentas.
+- database/migrations/2026_12_04_044707_allow_repeated_catalogo_plaza_budget_keys_and_unique_diagonals.php:
+  permite claves presupuestales repetidas y exige diagonales unicas entre ambos catalogos.
+
+Tablas principales y relaciones
+- users: cuentas, datos de perfil, rol, diagonal y datos de plaza del usuario.
+- catalogo_plazas: plazas separadas por tipo de personal, con identidad y
+  diagonal usadas para validar el registro. La clave presupuestal puede repetirse;
+  cada diagonal debe ser unica.
+- convocatorias: publicacion, clasificacion, vigencia y detalles de cada llamada.
+- postulaciones: expediente de un aspirante para una convocatoria, estados,
+  revisiones, resultados y referencias a dictamenes.
+- postulacion_documentos: archivos asociados a una postulacion y su ubicacion.
+- inconformidades: motivo, estado, resolucion y documentos de una inconformidad.
+- audit_logs: actor, usuario afectado, tipo de evento y detalles de auditoria.
+- calendario_eventos: titulo, fecha y descripcion de eventos institucionales.
+- notifications: mensajes de Laravel asociados polimorficamente a sus destinatarios.
+- password_reset_tokens: tokens temporales para recuperar acceso.
+- convocatoria_plantillas: plantillas de documentos administradas para convocatorias.
+- convocatoria_numero_locks: registro unico que serializa la asignacion simultanea
+  de numeros de convocatoria.
+- catalogo_excels: historial de importaciones, archivo original y version vigente.
+- catalogo_excel_tipos: tipos validos para distinguir catalogos importables.
+- catalogo_plazas: informacion normalizada de plazas docentes y no docentes.
+- catalogo_salarios: salarios relacionados con claves presupuestales.
+- cache y cache_locks: datos temporales y bloqueos del almacenamiento de cache.
+- jobs, job_batches y failed_jobs: cola, grupos de trabajos y fallos de ejecucion.
+
+Relaciones centrales: users y convocatorias tienen muchas postulaciones;
+postulaciones tienen varios documentos y una inconformidad; users tambien se
+relacionan con auditorias como actor o usuario afectado. Las notificaciones usan
+una relacion polimorfica. Las relaciones concretas y las claves foraneas se
+definen en los modelos y migraciones indicados arriba.
+
+6. Pruebas: tests/
+------------------
+- tests/TestCase.php: clase base de las pruebas de la aplicacion.
+- tests/Concerns/FakesOneDrive.php: utilidades para simular almacenamiento
+  OneDrive durante pruebas.
+- tests/Feature/AdminPostulacionControllerTest.php: verifica acciones
+  administrativas sobre postulaciones.
+- tests/Feature/AuthenticationAndRolesTest.php: verifica autenticacion y acceso
+  segun roles.
+- tests/Feature/CalendarioControllerTest.php: verifica la consulta del calendario.
+- tests/Feature/CalendarioEventoControllerTest.php: verifica operaciones de
+  eventos y sus permisos.
+- tests/Feature/ConvocatoriaPublicControllerTest.php: verifica la consulta publica
+  de convocatorias.
+- tests/Feature/CreateAdminUserCommandTest.php: verifica el comando de alta de
+  administradores.
+- tests/Feature/DashboardControllerTest.php: verifica los paneles de usuario.
+- tests/Feature/DatabaseSeederTest.php: verifica datos iniciales de la aplicacion.
+- tests/Feature/DictaminadorWorkspaceTest.php: verifica convocatorias, filtros,
+  plazos y operaciones del dictaminador.
+- tests/Feature/ExampleTest.php: prueba de ejemplo HTTP de Laravel.
+- tests/Feature/NotificationControllerTest.php: verifica la bandeja de
+  notificaciones.
+- tests/Feature/OneDriveDocumentStorageTest.php: verifica el servicio de
+  almacenamiento remoto con respuestas simuladas.
+- tests/Feature/PostulacionInconformidadControllerTest.php: verifica solicitudes
+  y resoluciones de inconformidad.
+- tests/Feature/PostulacionInconformidadDocumentoControllerTest.php: verifica el
+  acceso a documentos de inconformidad.
+- tests/Feature/ProfileControllerTest.php: verifica consulta y actualizacion del
+  perfil.
+- tests/Feature/ResponsiveLayoutTest.php: verifica elementos principales de la
+  interfaz adaptable.
+- tests/Feature/Admin/AuditLogControllerTest.php: verifica la consulta de
+  auditoria.
+- tests/Feature/Admin/CatalogoExcelControllerTest.php: verifica importacion,
+  descarga, historial y eliminacion de catalogos.
+- tests/Feature/Admin/ConvocatoriaPlantillaControllerTest.php: verifica la
+  administracion de plantillas.
+- tests/Feature/Admin/InconformidadControllerTest.php: verifica el seguimiento
+  administrativo de inconformidades.
+- tests/Feature/Admin/ReportControllerTest.php: verifica la generacion de
+  reportes administrativos.
+- tests/Feature/Dictaminador/InconformidadControllerTest.php: verifica la
+  resolucion de inconformidades por dictaminadores.
+- tests/Feature/Services/AdminActivityReportTest.php: verifica los calculos del
+  reporte de actividad.
+- tests/Unit/ExampleTest.php: prueba unitaria de ejemplo.
+
+7. Notas sobre nombres y comentarios
+---------------------------------
+Se conservan los nombres que forman parte de contratos con Laravel, rutas,
+formularios, columnas/tablas de base de datos y servicios externos. Traducirlos
+sin actualizar todos sus consumidores podria romper el sistema. Los nombres de
+variables locales pueden traducirse cuando el cambio queda limitado a su flujo.
+Los comentarios del codigo se agregan en secciones cuya intencion o regla de
+negocio no resulta evidente; no se repite en comentarios lo que el nombre de una
+variable o instruccion ya expresa.

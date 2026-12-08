@@ -25,10 +25,9 @@
                 @csrf
 
                 <div>
-                    <label for="email" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Correo
-                        Electrónico</label>
-                    <input id="email" type="email" name="email" value="{{ old('email') }}" required autocomplete="username"
-                        placeholder="correo@ejemplo.com"
+                    <label for="email" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Correo electrónico o diagonal</label>
+                    <input id="email" type="text" name="email" value="{{ old('email') }}" required autocomplete="username"
+                        placeholder="correo@ejemplo.com o diagonal"
                         class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-rose-900 focus:outline-none">
                     @error('email')
                         <p class="mt-1 text-xs text-red-700">{{ $message }}</p>

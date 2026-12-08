@@ -256,6 +256,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
             foreach ([
                 'DOC-TEST-01',
                 'Ciudad de Prueba',
+                'Ciudad de Prueba, 29 de noviembre de 2026',
                 'E3817',
                 'Profesor de Matemáticas',
                 '$25,000.00',
@@ -269,8 +270,8 @@ class ConvocatoriaPublicControllerTest extends TestCase
                 'Departamento Académico',
                 'Cumplir el artículo 25.',
                 'Maestría en matemáticas.',
-                'Del 29/11/2026 al 28/01/2027',
-                'Del 01/12/2026 al 15/12/2026',
+                'Del 29 de noviembre de 2026 al 28 de enero de 2027',
+                'Del 1 de diciembre de 2026 al 15 de diciembre de 2026',
             ] as $value) {
                 $this->assertStringContainsString($value, $documentText);
             }
@@ -309,6 +310,10 @@ class ConvocatoriaPublicControllerTest extends TestCase
             '${requisitos_ingreso} | ${periodo_contratacion} | ${lugar_recepcion} | ${periodo_recepcion} | ${horario_recepcion}',
             '${pruebas_evaluacion}',
             '${fecha_evaluacion} | ${hora_evaluacion} | ${lugar_evaluacion}',
+            '${hora_inicio_m} | ${hora_fin_m} | ${hora_inicio_v} | ${hora_fin_v}',
+            '${ur} | ${diagonal} | ${jornada}',
+            '${generales} | ${alternativa1} | ${alternativa2}',
+            '${fecha_emision} | ${periodo_recepcion} | ${periodo_vigencia} | ${fecha_inicio} | ${fecha_fin} | ${fecha_limite_dictamenes}',
         ]));
         ConvocatoriaPlantilla::query()
             ->where('tipo_concurso', ConvocatoriaPlantilla::TYPE_OPEN)
@@ -330,14 +335,25 @@ class ConvocatoriaPublicControllerTest extends TestCase
                 'lugar_emision' => 'Ciudad de Prueba',
                 'fecha_emision' => '2026-11-29',
                 'clave_presupuestal' => 'E3817',
+                'ur' => 'ITM',
+                'diagonal' => 'DIA-DOC-PR-001',
                 'descripcion_plaza' => 'Profesor de Matemáticas',
                 'salario' => '25000.00',
+                'horas' => '6',
                 'periodo_contratacion' => '10 meses',
                 'requisitos_ingreso' => 'Texto anterior que no debe mostrarse',
                 'lugar_recepcion' => 'Matamoros, Tamaulipas',
                 'fecha_recepcion_inicio' => '2026-12-01',
                 'fecha_recepcion_fin' => '2026-12-15',
                 'horario_recepcion' => 'Por definir',
+                'hora_inicio_m' => '12:00',
+                'hora_fin_m' => '14:00',
+                'hora_inicio_v' => '16:00',
+                'hora_fin_v' => '19:00',
+                'generales' => 'Experiencia en docencia relacionada con la plaza',
+                'alternativa' => 'Presentar programa de estudios',
+                'tipo_alternativa' => '1',
+                'fecha_limite_dictamenes' => '2027-01-30',
                 'fecha_evaluacion' => '2020-01-01',
                 'hora_evaluacion' => '09:00',
                 'lugar_evaluacion' => 'Sala obsoleta',
@@ -352,7 +368,20 @@ class ConvocatoriaPublicControllerTest extends TestCase
         $this->assertStringContainsString('$25,000.00', $filledDocx);
         $this->assertStringContainsString('10 meses', $filledDocx);
         $this->assertStringContainsString('Matamoros, Tamaulipas', $filledDocx);
-        $this->assertStringContainsString('01/12/2026 al 15/12/2026', $filledDocx);
+        $this->assertStringContainsString('1 de diciembre de 2026 al 15 de diciembre de 2026', $filledDocx);
+        $this->assertStringContainsString('12:00 | 14:00 | 16:00 | 19:00', $filledDocx);
+        $this->assertStringContainsString(
+            'ITM | DIA-DOC-PR-001 | 06.0',
+            $filledDocx,
+        );
+        $this->assertStringContainsString(
+            'Experiencia en docencia relacionada con la plaza | Presentar programa de estudios | No aplica.',
+            $filledDocx,
+        );
+        $this->assertStringContainsString(
+            '29 de noviembre de 2026 | 1 de diciembre de 2026 al 15 de diciembre de 2026 | Del 29 de noviembre de 2026 al 30 de enero de 2027 | 1 de diciembre de 2026 | 15 de diciembre de 2026 | 30 de enero de 2027',
+            $filledDocx,
+        );
         $this->assertStringNotContainsString('Texto anterior que no debe mostrarse', $filledDocx);
         $this->assertStringContainsString('Interrogatorio sobre la materia', $filledDocx);
         $this->assertStringContainsString('Se notificará oportunamente', $filledDocx);
@@ -360,6 +389,64 @@ class ConvocatoriaPublicControllerTest extends TestCase
         $this->assertStringNotContainsString('Sala obsoleta', $filledDocx);
         $this->assertStringNotContainsString('09:00', $filledDocx);
         $this->assertStringNotContainsString('${', $filledDocx);
+
+        $convocatoria->forceFill([
+            'detalles_especificos' => [
+                ...$convocatoria->detalles_especificos,
+                'ur' => 'UR-EDITADA',
+                'jornada' => '08.5',
+            ],
+        ])->save();
+        $filledDocxWithEditedCatalogFields = $this->createFilledDocxText($convocatoria);
+        $this->assertStringContainsString(
+            'UR-EDITADA | DIA-DOC-PR-001 | 08.5',
+            $filledDocxWithEditedCatalogFields,
+        );
+
+        $convocatoria->forceFill([
+            'detalles_especificos' => [
+                ...$convocatoria->detalles_especificos,
+                'ur' => 'ITM',
+                'jornada' => null,
+                'alternativa1' => 'Presentar programa de estudios',
+                'alternativa2' => 'Impartir una clase muestra',
+                'alternativas_seleccionadas' => ['1', '2'],
+            ],
+        ])->save();
+        $filledDocxWithBothAlternatives = $this->createFilledDocxText($convocatoria);
+        $this->assertStringContainsString(
+            'Experiencia en docencia relacionada con la plaza | Presentar programa de estudios | Impartir una clase muestra',
+            $filledDocxWithBothAlternatives,
+        );
+
+        $convocatoria->forceFill([
+            'detalles_especificos' => [
+                ...$convocatoria->detalles_especificos,
+                'alternativas_seleccionadas' => ['2'],
+            ],
+        ])->save();
+        $filledDocxWithSecondAlternative = $this->createFilledDocxText($convocatoria);
+        $this->assertStringContainsString(
+            'No aplica. | Impartir una clase muestra',
+            $filledDocxWithSecondAlternative,
+        );
+
+        foreach ([
+            ['hours' => '20', 'expectedJornada' => '00.0'],
+            ['hours' => '40', 'expectedJornada' => '00.0'],
+        ] as $hoursCase) {
+            $convocatoria->forceFill([
+                'detalles_especificos' => [
+                    ...$convocatoria->detalles_especificos,
+                    'horas' => $hoursCase['hours'],
+                ],
+            ])->save();
+            $filledDocxWithFormattedJornada = $this->createFilledDocxText($convocatoria);
+            $this->assertStringContainsString(
+                'ITM | DIA-DOC-PR-001 | '.$hoursCase['expectedJornada'],
+                $filledDocxWithFormattedJornada,
+            );
+        }
 
         $this->get(route('convocatorias.pdf.preview', $convocatoria))
             ->assertOk()
@@ -402,7 +489,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
                 'descripcion_plaza' => 'Profesor de Matemáticas',
                 'salario' => '25000.00',
                 $categoryField => 'Profesor Titular',
-                'horas' => '40',
+                'horas' => '40 horas',
                 'fecha_fin_vigencia' => '2027-01-31',
                 'fecha_limite_dictamenes' => '2027-02-15',
             ],
@@ -415,11 +502,12 @@ class ConvocatoriaPublicControllerTest extends TestCase
         $this->assertStringContainsString('Profesor de Matemáticas', $filledDocx);
         $this->assertStringContainsString('$25,000.00', $filledDocx);
         $this->assertStringContainsString('Profesor Titular', $filledDocx);
-        $this->assertStringContainsString('40 horas', $filledDocx);
-        $this->assertStringContainsString('31/01/2027', $filledDocx);
-        $this->assertStringContainsString('01/12/2026', $filledDocx);
-        $this->assertStringContainsString('15/12/2026', $filledDocx);
-        $this->assertStringContainsString('15/02/2027', $filledDocx);
+        $this->assertStringContainsString('$25,000.00 | Profesor Titular | 40', $filledDocx);
+        $this->assertStringNotContainsString('40 horas', $filledDocx);
+        $this->assertStringContainsString('31 de enero de 2027', $filledDocx);
+        $this->assertStringContainsString('1 de diciembre de 2026', $filledDocx);
+        $this->assertStringContainsString('15 de diciembre de 2026', $filledDocx);
+        $this->assertStringContainsString('15 de febrero de 2027', $filledDocx);
 
         $this->get(route('convocatorias.show', $convocatoria))
             ->assertOk()
@@ -505,7 +593,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
                 'fecha_recepcion_fin' => '2026-12-15',
                 'lugar_recepcion' => 'Recursos Humanos',
                 'horario_recepcion' => '09:00 a 14:00 horas',
-                'periodo_vigencia' => '01/12/2026 al 30/01/2027',
+                'periodo_vigencia' => '1 de diciembre de 2026 al 30 de enero de 2027',
                 'fecha_limite_dictamenes' => '2027-01-30',
             ],
         ]);

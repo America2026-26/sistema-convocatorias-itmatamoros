@@ -98,7 +98,18 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             ->assertSee('PDF de muestra no disponible')
             ->assertSee('DOCX / PDF no disponibles')
             ->assertSee('Cómo preparar las plantillas')
-            ->assertSee('Guía PDF pendiente de carga');
+            ->assertSee('Guía PDF pendiente de carga')
+            ->assertSee('Variables DOCX disponibles')
+            ->assertSee('${hora_inicio_m}', false)
+            ->assertSee('${generales}', false)
+            ->assertSee('${alternativa1}', false)
+            ->assertSee('${alternativa2}', false)
+            ->assertSee('${ur}', false)
+            ->assertDontSee('${tipo_plaza}', false)
+            ->assertSee('${diagonal}', false)
+            ->assertSee('${jornada}', false)
+            ->assertDontSee('${clave_o_grupo}', false)
+            ->assertSee('Fecha de publicación o emisión en formato largo.');
 
         foreach (ConvocatoriaPlantilla::TYPES as $type) {
             $template = ConvocatoriaPlantilla::query()

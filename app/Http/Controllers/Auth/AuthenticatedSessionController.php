@@ -24,13 +24,21 @@ class AuthenticatedSessionController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $credentials = $request->validate([
-            'email' => ['required', 'email'],
+            'email' => ['required', 'string', 'max:255'],
             'password' => ['required', 'string'],
         ]);
 
-        $credentials['email'] = mb_strtolower($credentials['email']);
+        $identifier = trim($credentials['email']);
+        $field = str_contains($identifier, '@') ? 'email' : 'diagonal';
+        $normalizedIdentifier = $field === 'email'
+            ? mb_strtolower($identifier)
+            : mb_strtoupper($identifier);
+        $authenticated = Auth::attempt([
+            $field => $normalizedIdentifier,
+            'password' => $credentials['password'],
+        ]);
 
-        if (! Auth::attempt($credentials)) {
+        if (! $authenticated) {
             throw ValidationException::withMessages([
                 'email' => 'Las credenciales proporcionadas no son válidas.',
             ]);

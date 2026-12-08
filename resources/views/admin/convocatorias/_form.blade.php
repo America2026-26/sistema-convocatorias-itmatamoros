@@ -5,8 +5,18 @@
     $tipoConcurso = old('tipo_concurso', $tipoConcurso);
     $controlClasses = 'w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900';
     $isEdit = isset($convocatoria) && $convocatoria?->exists;
-    $numberValue = old('numero_convocatoria', $convocatoria?->numero_convocatoria ?? $details['numero_convocatoria'] ?? '');
-    $placeValue = old('lugar', $details['lugar_emision'] ?? 'Instituto Tecnológico de Matamoros');
+    $numberValue = old(
+        'numero_convocatoria',
+        $convocatoria?->numero_convocatoria ?? $details['numero_convocatoria'] ?? $numeroConvocatoriaSugerido ?? '',
+    );
+    $numberSuggestionValue = old(
+        'numero_convocatoria_sugerido',
+        $isEditing ? '' : ($numeroConvocatoriaSugerido ?? ''),
+    );
+    $defaultPlace = $isEditing
+        ? ($details['lugar_emision'] ?? 'Instituto Tecnológico de Matamoros')
+        : 'Heroica Matamoros, Tamaulipas';
+    $placeValue = old('lugar', $defaultPlace);
     $defaultStart = $convocatoria?->fecha_inicio?->format('Y-m-d') ?? now()->format('Y-m-d');
     $defaultEnd = old('fecha_fin', $convocatoria?->fecha_fin?->format('Y-m-d') ?? '');
     $publicationDate = $convocatoria?->fecha_publicacion?->format('Y-m-d') ?? now()->format('Y-m-d');
@@ -19,13 +29,40 @@
         ->startOfDay()
         ->addWeekdays(10)
         ->format('Y-m-d');
+    $isEditableAutomaticClosingDate = ! $isEditing && $tipoPersonal === 'No docente';
 @endphp
 
 <form action="{{ $action }}" method="POST" data-convocatoria-form
     data-plaza-lookup-url="{{ route('admin.catalogos-excel.plazas.lookup', ['clave' => '__clave__']) }}"
     data-plaza-suggestions-url="{{ route('admin.catalogos-excel.plazas.suggestions') }}"
+    data-diagonal-lookup-url="{{ route('admin.catalogos-excel.plazas.diagonal.lookup', ['diagonal' => '__diagonal__']) }}"
+    data-diagonal-suggestions-url="{{ route('admin.catalogos-excel.plazas.diagonal.suggestions') }}"
+    data-number-suggestion-url="{{ route('admin.convocatorias.number-suggestion') }}"
+    data-number-initial-suggestion="{{ $convocatoria?->numero_convocatoria ?? $numberSuggestionValue }}"
     data-publication-date="{{ $publicationDate }}" @if(! $isEdit) data-auto-close-end @endif
+
+    <fieldset class="space-y-3 rounded-lg border border-gray-200 p-4">
+        <legend class="px-2 text-base font-semibold text-gray-900">Horarios de recepción de documentos</legend>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            @foreach ([
+                'hora_inicio_m' => ['Inicio matutino', '12:00'],
+                'hora_fin_m' => ['Fin matutino', '14:00'],
+                'hora_inicio_v' => ['Inicio vespertino', '16:00'],
+                'hora_fin_v' => ['Fin vespertino', '19:00'],
+            ] as $field => [$label, $defaultValue])
+                <div>
+                    <label for="detalles_{{ $field }}" class="mb-1 block text-sm font-semibold text-gray-700">{{ $label }}</label>
+                    <input id="detalles_{{ $field }}" type="time" name="detalles[{{ $field }}]"
+                        value="{{ old('detalles.'.$field, $details[$field] ?? $defaultValue) }}"
+                        required class="{{ $controlClasses }}">
+                </div>
+            @endforeach
+        </div>
+    </fieldset>
+
     @if (! $isEditing) data-publication-driven-creation @endif
+    @if ($isEdit) data-editing-convocatoria @endif
+    @if ($isEditableAutomaticClosingDate) data-editable-auto-close-end @endif
     @if ($isEdit && $tipoConcurso === 'Cerrada') data-preserve-catalog-values @endif
     @if ($isAutomaticTeachingCreation) data-automatic-teaching-creation @endif
     class="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
@@ -41,8 +78,8 @@
     @endif
 
     <div role="note" class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-950">
-        <p class="font-semibold">Cada convocatoria corresponde a una sola clave presupuestal.</p>
-        <p class="mt-1">Al enfocar la clave se muestran plazas disponibles. Escribe parte de la clave, categoría o descripción para filtrar; las plazas ocupadas o reservadas en convocatorias activas no aparecen.</p>
+        <p class="font-semibold">La diagonal es la forma prioritaria de localizar una plaza; también puedes buscar por clave presupuestal.</p>
+        <p class="mt-1">Al escribir se muestran sugerencias disponibles. Los datos de la plaza se cargan desde Información Personal y el salario desde el catálogo de salarios asociado a la clave presupuestal.</p>
     </div>
     <p data-plaza-lookup-message role="status" hidden class="text-sm text-emerald-700" aria-live="polite"></p>
 
@@ -81,8 +118,13 @@
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div>
             <label for="numero_convocatoria" class="mb-1 block text-sm font-semibold text-gray-700">Número de convocatoria</label>
-            <input id="numero_convocatoria" name="numero_convocatoria" value="{{ $numberValue }}" required maxlength="50"
+            <input id="numero_convocatoria" name="numero_convocatoria" value="{{ $numberValue }}"
+                placeholder="Ejemplo: CAD001/2026" maxlength="50" autocomplete="off"
                 class="{{ $controlClasses }}">
+                    <input type="hidden" name="numero_convocatoria_sugerido"
+                        value="{{ $numberSuggestionValue }}" data-number-suggestion-value>
+            <p class="mt-1 text-xs leading-5 text-gray-600">Se sugiere automáticamente y puedes editarlo. Conserva el prefijo y año indicados; el número debe ser único.</p>
+            <p data-number-suggestion-status role="status" hidden class="mt-1 text-xs text-red-700" aria-live="polite"></p>
         </div>
         <div>
             <label for="lugar" class="mb-1 block text-sm font-semibold text-gray-700">Lugar</label>
@@ -98,14 +140,30 @@
                 <input type="hidden" name="fecha_inicio"
                     value="{{ \Carbon\Carbon::parse(old('fecha_publicacion', $publicationDate))->format('Y-m-d') }}"
                     data-auto-publication-start>
-                <input type="hidden" name="fecha_fin" value="{{ $automaticClosingDate }}" data-auto-publication-end>
+                @if ($isEditableAutomaticClosingDate)
+                    <div>
+                        <label for="fecha_fin" class="mb-1 block text-sm font-semibold text-gray-700">Fecha de cierre</label>
+                        <input id="fecha_fin" type="date" name="fecha_fin"
+                            value="{{ old('fecha_fin', $automaticClosingDate) }}"
+                            min="{{ \Carbon\Carbon::parse(old('fecha_publicacion', $publicationDate))->addWeekdays(10)->format('Y-m-d') }}"
+                            required data-auto-publication-end
+                            class="{{ $controlClasses }}">
+                        <p class="mt-1 text-xs leading-5 text-gray-600">Se calcula automáticamente a 10 días hábiles de la publicación, pero puedes modificarla.</p>
+                    </div>
+                @else
+                    <input type="hidden" name="fecha_fin" value="{{ $automaticClosingDate }}" data-auto-publication-end>
+                @endif
             </div>
         @endif
     </div>
 
     @if (! $isEditing)
         <p data-automatic-schedule class="rounded-lg border border-sky-200 bg-sky-50 p-4 text-sm leading-6 text-sky-950">
-            La recepción de documentos quedará abierta durante 10 días hábiles a partir de la fecha de publicación. El límite general de dictámenes y trámites será de 60 días naturales.
+            @if ($tipoPersonal === 'No docente')
+                La fecha de cierre se calcula inicialmente a 10 días hábiles de la publicación y puede modificarse. El límite general de dictámenes y trámites será de 60 días naturales.
+            @else
+                La recepción de documentos quedará abierta durante 10 días hábiles a partir de la fecha de publicación. El límite general de dictámenes y trámites será de 60 días naturales.
+            @endif
         </p>
         <div class="grid gap-3 sm:grid-cols-2">
             <p class="rounded-lg border border-gray-200 p-3 text-sm text-gray-700">
@@ -167,6 +225,10 @@
         class="space-y-4 rounded-lg border border-gray-200 p-4">
         @if ($isAutomaticTeachingCreation)
             <legend class="px-2 text-base font-semibold text-gray-900">Datos de la plaza docente</legend>
+            @include('admin.convocatorias._diagonal-selector', [
+                'diagonalInputId' => 'detalles_diagonal_docente_abierta_automatic',
+                'diagonalSuggestionsId' => 'diagonal-suggestions-docente-abierta-automatic',
+            ])
             <div>
                 <label for="detalles_clave_presupuestal_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Clave presupuestal</label>
                 <div class="relative">
@@ -190,6 +252,8 @@
                         'salario' => ['Salario mensual', 'salario', 'number', null],
                         'categoria' => ['Categoría y nivel', 'categoria_nivel', 'text', 150],
                         'horas' => ['Horas', 'horas', 'text', 50],
+                        'ur' => ['UR', 'ur', 'text', 100],
+                        'jornada' => ['Jornada', 'jornada', 'text', 50],
                         'area_conocimiento' => ['Área de conocimiento', 'area_conocimiento', 'text', 255],
                         'area_materia' => ['Disciplina del área de conocimiento', 'area_materia', 'text', 255],
                         'jornada_dias' => ['Jornada de trabajo', 'jornada_dias', 'text', 150],
@@ -199,19 +263,22 @@
                         'departamento_adscripcion' => ['Departamento de adscripción', 'departamento_adscripcion', 'text', 255],
                         'perfil_academico' => ['Perfil académico requerido', 'perfil_academico', 'textarea', 5000],
                         'requisitos_reglamentarios' => ['Requisitos reglamentarios', 'requisitos_reglamentarios', 'textarea', 5000],
+                        'generales' => ['Generales', 'generales', 'textarea', 5000],
                     ] as $field => [$label, $detailField, $type, $maxLength])
                         <div>
                             <label for="automatic_{{ $field }}" class="mb-1 block font-medium text-gray-600">{{ $label }}</label>
                             @if ($type === 'textarea')
                                 <textarea id="automatic_{{ $field }}" name="detalles[{{ $detailField }}]" rows="3"
-                                    maxlength="{{ $maxLength }}" required data-catalog-preview="{{ $field }}"
+                                    maxlength="{{ $maxLength }}" @if ($detailField !== 'generales') required @endif
+                                    data-catalog-preview="{{ $field }}"
                                     class="{{ $controlClasses }}">{{ old('detalles.'.$detailField, $details[$detailField] ?? 'Por definir') }}</textarea>
                             @else
                                 <input id="automatic_{{ $field }}" type="{{ $type }}" name="detalles[{{ $detailField }}]"
-                                    value="{{ old('detalles.'.$detailField, $details[$detailField] ?? ($type === 'number' ? '' : 'Por definir')) }}"
+                                    value="{{ old('detalles.'.$detailField, $details[$detailField] ?? (in_array($field, ['ur', 'jornada'], true) || $type === 'number' ? '' : 'Por definir')) }}"
                                     @if ($maxLength) maxlength="{{ $maxLength }}" @endif
                                     @if ($type === 'number') min="0" step="0.01" @endif
-                                    required data-catalog-preview="{{ $field }}" class="{{ $controlClasses }}">
+                                    @if (! in_array($field, ['ur', 'jornada'], true)) required @endif
+                                    data-catalog-preview="{{ $field }}" class="{{ $controlClasses }}">
                             @endif
                         </div>
                     @endforeach
@@ -225,24 +292,15 @@
                                 placeholder="Asignatura {{ $index + 1 }}" class="{{ $controlClasses }}">
                         @endforeach
                     </fieldset>
-                    <div>
-                        <dt class="font-medium text-gray-600">Horario de recepción</dt>
-                        <dd class="text-gray-900">
-                            <label for="automatic_horario_recepcion" class="sr-only">Horario de recepción</label>
-                            <input id="automatic_horario_recepcion" name="detalles[horario_recepcion]"
-                                value="{{ old('detalles.horario_recepcion', $details['horario_recepcion'] ?? 'Por definir') }}"
-                                maxlength="150" required class="rounded border border-gray-300 px-2 py-1 text-sm text-gray-900">
-                        </dd>
-                    </div>
-                    <div>
-                        <dt class="font-medium text-gray-600">Documentación obligatoria</dt>
-                        <dd class="text-gray-900">Se determina automáticamente según el tipo de convocatoria.</dd>
-                    </div>
                 </dl>
-                <p class="text-sm text-gray-700">Todas las pruebas de evaluación institucionales se incluirán automáticamente.</p>
+                @include('admin.convocatorias._teaching-alternatives', ['fieldPrefix' => 'automatic'])
             </div>
         @else
             <legend class="px-2 text-base font-semibold text-gray-900">Bases para concurso docente abierto</legend>
+        @include('admin.convocatorias._diagonal-selector', [
+            'diagonalInputId' => 'detalles_diagonal_docente_abierta',
+            'diagonalSuggestionsId' => 'diagonal-suggestions-docente-abierta',
+        ])
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
                 <label for="detalles_categoria_nivel_docente_abierto" class="mb-1 block text-sm font-semibold text-gray-700">Categoría o nivel</label>
@@ -268,6 +326,18 @@
             <div>
                 <label for="detalles_horas_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Horas de la plaza</label>
                 <input id="detalles_horas_docente_abierta" name="detalles[horas]" value="{{ old('detalles.horas', $details['horas'] ?? '') }}" required maxlength="50" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_ur_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">UR</label>
+                <input id="detalles_ur_docente_abierta" name="detalles[ur]"
+                    value="{{ old('detalles.ur', $details['ur'] ?? '') }}" maxlength="100"
+                    data-catalog-preview="ur" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_jornada_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Jornada</label>
+                <input id="detalles_jornada_docente_abierta" name="detalles[jornada]"
+                    value="{{ old('detalles.jornada', $details['jornada'] ?? '') }}" maxlength="50"
+                    data-catalog-preview="jornada" class="{{ $controlClasses }}">
             </div>
             <div>
                 <label for="detalles_jornada_dias_docente" class="mb-1 block text-sm font-semibold text-gray-700">Días de trabajo</label>
@@ -320,6 +390,12 @@
             <label for="detalles_requisitos_reglamentarios" class="mb-1 block text-sm font-semibold text-gray-700">Requisitos reglamentarios aplicables</label>
             <textarea id="detalles_requisitos_reglamentarios" name="detalles[requisitos_reglamentarios]" rows="3" maxlength="5000" required class="{{ $controlClasses }}">{{ old('detalles.requisitos_reglamentarios', $details['requisitos_reglamentarios'] ?? '') }}</textarea>
         </div>
+        <div>
+            <label for="detalles_generales_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Generales</label>
+            <textarea id="detalles_generales_abierta" name="detalles[generales]" rows="3" maxlength="5000"
+                data-catalog-preview="generales" class="{{ $controlClasses }}">{{ old('detalles.generales', $details['generales'] ?? '') }}</textarea>
+        </div>
+        @include('admin.convocatorias._teaching-alternatives', ['fieldPrefix' => 'abierta'])
         <fieldset class="space-y-2">
             <legend class="mb-1 text-sm font-semibold text-gray-700">Pruebas de evaluación</legend>
             @foreach (\App\Models\Convocatoria::EVALUATION_TESTS as $evaluation)
@@ -342,6 +418,10 @@
         @if ($tipoPersonal !== 'Docente' || $tipoConcurso !== 'Cerrada') disabled hidden @endif
         class="space-y-4 rounded-lg border border-gray-200 p-4">
         <legend class="px-2 text-base font-semibold text-gray-900">Bases para concurso docente cerrado</legend>
+        @include('admin.convocatorias._diagonal-selector', [
+            'diagonalInputId' => 'detalles_diagonal_docente_cerrada',
+            'diagonalSuggestionsId' => 'diagonal-suggestions-docente-cerrada',
+        ])
         @if ($isEdit)
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
@@ -385,13 +465,30 @@
                 <label for="detalles_horas_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Horas de la plaza</label>
                 <input id="detalles_horas_cerrada" name="detalles[horas]" value="{{ old('detalles.horas', $details['horas'] ?? '') }}" required maxlength="50" class="{{ $controlClasses }}">
             </div>
+            <div>
+                <label for="detalles_ur_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">UR</label>
+                <input id="detalles_ur_docente_cerrada" name="detalles[ur]"
+                    value="{{ old('detalles.ur', $details['ur'] ?? '') }}" maxlength="100"
+                    data-catalog-preview="ur" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_jornada_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Jornada</label>
+                <input id="detalles_jornada_docente_cerrada" name="detalles[jornada]"
+                    value="{{ old('detalles.jornada', $details['jornada'] ?? '') }}" maxlength="50"
+                    data-catalog-preview="jornada" class="{{ $controlClasses }}">
+            </div>
         </div>
+        @include('admin.convocatorias._teaching-alternatives', ['fieldPrefix' => 'cerrada'])
     </fieldset>
 
     <fieldset data-convocatoria-details data-tipo-personal="No docente" data-tipo-concurso="Abierta"
         @if ($tipoPersonal !== 'No docente' || $tipoConcurso !== 'Abierta') disabled hidden @endif
         class="space-y-4 rounded-lg border border-gray-200 p-4">
         <legend class="px-2 text-base font-semibold text-gray-900">Bases para concurso abierto de personal no docente</legend>
+        @include('admin.convocatorias._diagonal-selector', [
+            'diagonalInputId' => 'detalles_diagonal_no_docente_abierta',
+            'diagonalSuggestionsId' => 'diagonal-suggestions-no-docente-abierta',
+        ])
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
                 <label for="detalles_clave_presupuestal_no_docente" class="mb-1 block text-sm font-semibold text-gray-700">Clave presupuestal</label>
@@ -449,6 +546,10 @@
         @if ($tipoPersonal !== 'No docente' || $tipoConcurso !== 'Cerrada') disabled hidden @endif
         class="space-y-4 rounded-lg border border-gray-200 p-4">
         <legend class="px-2 text-base font-semibold text-gray-900">Bases para concurso cerrado de personal no docente</legend>
+        @include('admin.convocatorias._diagonal-selector', [
+            'diagonalInputId' => 'detalles_diagonal_no_docente_cerrada',
+            'diagonalSuggestionsId' => 'diagonal-suggestions-no-docente-cerrada',
+        ])
         @if ($isEdit)
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
@@ -521,4 +622,32 @@
         <a href="{{ route('admin.convocatorias.index') }}" class="rounded-lg border border-gray-300 px-4 py-2.5 text-center text-sm font-semibold text-gray-700 hover:bg-gray-50">Cancelar</a>
         <button type="submit" class="rounded-lg bg-rose-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-800">{{ $submitLabel }}</button>
     </div>
+
+    <dialog data-employee-plaza-dialog aria-labelledby="employee-plaza-dialog-title"
+        aria-describedby="employee-plaza-dialog-message"
+        class="fixed left-1/2 top-1/2 m-0 max-h-[calc(100dvh-2rem)] w-[min(32rem,calc(100vw-2rem))] max-w-none -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-gray-200 bg-white p-0 text-gray-900 shadow-2xl backdrop:bg-gray-950/50">
+        <div class="space-y-4 p-5 sm:p-6">
+            <div>
+                <p class="text-xs font-semibold uppercase tracking-wide text-rose-900">Confirmación de plaza</p>
+                <h2 id="employee-plaza-dialog-title" class="mt-1 text-lg font-semibold text-gray-900">
+                    La plaza contiene datos de una persona
+                </h2>
+            </div>
+            <p id="employee-plaza-dialog-message" data-employee-plaza-message
+                class="text-sm leading-6 text-gray-700"></p>
+            <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                El nombre, RFC y CURP no se copiarán a la convocatoria.
+            </p>
+            <div class="flex flex-col gap-3 sm:flex-row sm:justify-end">
+                <button type="button" data-employee-plaza-cancel
+                    class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+                    Cancelar
+                </button>
+                <button type="button" data-employee-plaza-confirm
+                    class="rounded-lg bg-rose-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-800">
+                    Aceptar
+                </button>
+            </div>
+        </div>
+    </dialog>
 </form>

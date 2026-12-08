@@ -15,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -33,21 +34,24 @@ class CatalogoExcelController extends Controller
 
     private const GUIDE_PATH = 'guias/catalogos-excel.pdf';
 
+    /**
+     * Prepara los conteos, versiones vigentes e historial para la pantalla de catálogos.
+     */
     public function index(): View
     {
         return view('admin.catalogos-excel.index', [
-            'currentFiles' => CatalogoExcel::query()
+            'archivosActuales' => CatalogoExcel::query()
                 ->where('es_actual', true)
                 ->with('publicador')
                 ->get()
                 ->keyBy('tipo'),
-            'history' => CatalogoExcel::query()
+            'historial' => CatalogoExcel::query()
                 ->with('publicador')
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
                 ->paginate(5),
-            'types' => CatalogoExcel::TYPES,
-            'counts' => [
+            'tipos' => CatalogoExcel::TYPES,
+            'conteos' => [
                 CatalogoExcel::TYPE_POSITIONS => CatalogoPlaza::query()
                     ->where('tipo_personal', CatalogoPlaza::PERSONNEL_TEACHING)
                     ->count(),
@@ -61,7 +65,7 @@ class CatalogoExcelController extends Controller
                     ->where('tipo_personal', CatalogoPlaza::PERSONNEL_NON_TEACHING)
                     ->count(),
             ],
-            'guideAvailable' => Storage::disk('local')->exists(self::GUIDE_PATH),
+            'guiaDisponible' => Storage::disk('local')->exists(self::GUIDE_PATH),
         ]);
     }
 
@@ -111,6 +115,7 @@ class CatalogoExcelController extends Controller
             'archivo_salarios_no_docentes.max' => 'El archivo salarial no docente no puede superar los 20 MB.',
         ]);
 
+        // Lee todos los archivos antes de reemplazar datos para no mezclar versiones si alguno falla.
         $imports = [];
 
         if (isset($data['archivo_plazas'])) {
@@ -147,6 +152,7 @@ class CatalogoExcelController extends Controller
             ]);
         }
 
+        $this->ensureDistinctIncomingDiagonals($imports);
         ksort($imports);
         $storedFiles = [];
 
@@ -171,9 +177,29 @@ class CatalogoExcelController extends Controller
                 ];
             }
 
+            // La transacción mantiene sincronizados los datos del catálogo, su historial y la auditoría.
             DB::transaction(function () use ($storedFiles, $request): void {
+                $catalogosPersonal = [
+                    CatalogoExcel::TYPE_POSITIONS,
+                    CatalogoExcel::TYPE_NON_TEACHING_POSITIONS,
+                ];
+                $bloqueaCatalogosPersonales = array_intersect(
+                    array_keys($storedFiles),
+                    $catalogosPersonal,
+                ) !== [];
+
+                if ($bloqueaCatalogosPersonales) {
+                    CatalogoExcelTipo::query()
+                        ->whereIn('tipo', $catalogosPersonal)
+                        ->orderBy('tipo')
+                        ->lockForUpdate()
+                        ->get(['tipo']);
+                }
+
                 foreach ($storedFiles as $type => $file) {
-                    CatalogoExcelTipo::query()->whereKey($type)->lockForUpdate()->firstOrFail();
+                    if (! $bloqueaCatalogosPersonales || ! in_array($type, $catalogosPersonal, true)) {
+                        CatalogoExcelTipo::query()->whereKey($type)->lockForUpdate()->firstOrFail();
+                    }
 
                     if (in_array($type, [
                         CatalogoExcel::TYPE_POSITIONS,
@@ -182,6 +208,11 @@ class CatalogoExcelController extends Controller
                         $personnelType = $type === CatalogoExcel::TYPE_POSITIONS
                             ? CatalogoPlaza::PERSONNEL_TEACHING
                             : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+
+                        if (! isset($storedFiles[$this->otherPersonnelCatalogType($type)])) {
+                            $this->ensureNoDiagonalConflictWithOtherCatalog($file['rows'], $personnelType, $type);
+                        }
+
                         $this->replacePlazaCatalog($file['rows'], $personnelType);
                     } else {
                         $personnelType = $type === CatalogoExcel::TYPE_SALARIES
@@ -212,6 +243,7 @@ class CatalogoExcelController extends Controller
                 }
             });
         } catch (Throwable $exception) {
+            // La transacción no revierte operaciones del sistema de archivos.
             foreach ($storedFiles as $file) {
                 if (! Storage::disk('local')->delete($file['path'])) {
                     Log::error('No se pudo limpiar un archivo de catálogo tras fallar su importación.', [
@@ -227,6 +259,67 @@ class CatalogoExcelController extends Controller
         return redirect()
             ->route('admin.catalogos-excel.index')
             ->with('status', 'El catálogo se importó correctamente; su versión anterior se conserva en el historial.');
+    }
+
+    /**
+     * @param  array<string, array{file: UploadedFile, rows: list<array<string, mixed>>}>  $imports
+     */
+    private function ensureDistinctIncomingDiagonals(array $imports): void
+    {
+        $catalogInputs = [
+            CatalogoExcel::TYPE_POSITIONS => 'archivo_plazas',
+            CatalogoExcel::TYPE_NON_TEACHING_POSITIONS => 'archivo_plazas_no_docentes',
+        ];
+        $diagonales = [];
+
+        foreach ($catalogInputs as $type => $input) {
+            foreach ($imports[$type]['rows'] ?? [] as $row) {
+                $diagonal = $row['diagonal'];
+
+                if (isset($diagonales[$diagonal])) {
+                    throw ValidationException::withMessages([
+                        $input => 'La diagonal '.$diagonal.' no puede repetirse entre los catálogos de personal importados.',
+                    ]);
+                }
+
+                $diagonales[$diagonal] = true;
+            }
+        }
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $rows
+     */
+    private function ensureNoDiagonalConflictWithOtherCatalog(
+        array $rows,
+        string $personnelType,
+        string $catalogType,
+    ): void {
+        $otherPersonnelType = $personnelType === CatalogoPlaza::PERSONNEL_TEACHING
+            ? CatalogoPlaza::PERSONNEL_NON_TEACHING
+            : CatalogoPlaza::PERSONNEL_TEACHING;
+        $diagonales = array_column($rows, 'diagonal');
+        $existingDiagonal = CatalogoPlaza::query()
+            ->where('tipo_personal', $otherPersonnelType)
+            ->whereIn('diagonal', $diagonales)
+            ->value('diagonal');
+
+        if ($existingDiagonal !== null) {
+            $input = $catalogType === CatalogoExcel::TYPE_POSITIONS
+                ? 'archivo_plazas'
+                : 'archivo_plazas_no_docentes';
+
+            throw ValidationException::withMessages([
+                $input => 'La diagonal '.$existingDiagonal.' ya aparece en el catálogo del otro tipo de personal.',
+            ]);
+        }
+    }
+
+    private function otherPersonnelCatalogType(string $catalogType): string
+    {
+        return $catalogType === CatalogoExcel::TYPE_POSITIONS
+            ? CatalogoExcel::TYPE_NON_TEACHING_POSITIONS
+            : CatalogoExcel::TYPE_POSITIONS;
     }
 
     public function destroy(Request $request, CatalogoExcel $archivo): RedirectResponse
@@ -349,34 +442,80 @@ class CatalogoExcelController extends Controller
             ], 404);
         }
 
+        return response()->json([
+            'data' => $this->plazaCatalogValues($plaza, $personnelType),
+        ]);
+    }
+
+    public function lookupByDiagonal(Request $request, string $diagonal): JsonResponse
+    {
+        $validated = $request->validate([
+            'tipo_personal' => ['nullable', Rule::in([
+                CatalogoPlaza::PERSONNEL_TEACHING,
+                CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            ])],
+        ]);
+        $personnelType = $validated['tipo_personal'] ?? CatalogoPlaza::PERSONNEL_TEACHING;
+        $plaza = CatalogoPlaza::query()
+            ->where('tipo_personal', $personnelType)
+            ->where('diagonal', mb_strtoupper(trim($diagonal)))
+            ->first();
+
+        if ($plaza === null) {
+            return response()->json([
+                'message' => 'No se encontró esa diagonal en el catálogo vigente.',
+            ], 404);
+        }
+
+        return response()->json([
+            'data' => $this->plazaCatalogValues($plaza, $personnelType),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function plazaCatalogValues(CatalogoPlaza $plaza, string $personnelType): array
+    {
         $salary = CatalogoSalario::query()
             ->where('tipo_personal', $personnelType)
             ->where('clave_presupuestal', $plaza->clave_presupuestal)
             ->value('sueldo_mensual');
+        $employeeName = is_string($plaza->nombre) ? trim($plaza->nombre) : '';
+        $hasEmployeeData = $employeeName !== ''
+            || (is_string($plaza->rfc) && trim($plaza->rfc) !== '')
+            || (is_string($plaza->curp) && trim($plaza->curp) !== '');
 
-        return response()->json([
-            'data' => [
-                'clave_presupuestal' => $plaza->clave_presupuestal,
-                'categoria' => $plaza->categoria,
-                'descripcion_plaza' => $plaza->descripcion_plaza,
-                'grupo_puesto' => $plaza->grupo_puesto,
-                'horas' => $plaza->horas_plaza,
-                'jornada_dias' => $plaza->dias_trabajo,
-                'horario_laboral' => $plaza->horario_labores,
-                'area_conocimiento' => $plaza->area_conocimiento,
-                'area_materia' => $plaza->disciplina_area_conocimiento,
-                'asignaturas' => $plaza->asignaturas ?? [],
-                'adscripcion' => $plaza->adscripcion,
-                'departamento_adscripcion' => $plaza->departamento_adscripcion,
-                'perfil_academico' => $plaza->perfil_academico_requerido,
-                'requisitos_reglamentarios' => $plaza->requisitos_reglamentarios,
-                'periodo_contratacion' => $plaza->periodo_contratacion,
-                'escolaridad_minima' => $plaza->escolaridad_minima,
-                'competencias' => $plaza->competencias,
-                'requisitos_ingreso' => $plaza->requisitos_ingreso,
-                'salario' => $salary,
-            ],
-        ]);
+        return [
+            'clave_presupuestal' => $plaza->clave_presupuestal,
+            'diagonal' => $plaza->diagonal,
+            'nombre' => $employeeName !== '' ? $employeeName : null,
+            'has_employee_data' => $hasEmployeeData,
+            'ur' => $plaza->ur,
+            'categoria' => $plaza->categoria,
+            'descripcion_plaza' => $plaza->descripcion_plaza,
+            'grupo_puesto' => $plaza->grupo_puesto,
+            'horas' => $plaza->horas_plaza,
+            'jornada_dias' => $plaza->dias_trabajo,
+            'horario_laboral' => $plaza->horario_labores,
+            'area_conocimiento' => $plaza->area_conocimiento,
+            'area_materia' => $plaza->disciplina_area_conocimiento,
+            'asignaturas' => $plaza->asignaturas ?? [],
+            'adscripcion' => $plaza->adscripcion,
+            'departamento_adscripcion' => $plaza->departamento_adscripcion,
+            'perfil_academico' => $plaza->perfil_academico_requerido,
+            'requisitos_reglamentarios' => $plaza->requisitos_reglamentarios,
+            'periodo_contratacion' => $plaza->periodo_contratacion,
+            'escolaridad_minima' => $plaza->escolaridad_minima,
+            'competencias' => $plaza->competencias,
+            'requisitos_ingreso' => $plaza->requisitos_ingreso,
+            'generales' => $plaza->generales,
+            'alternativa1' => $plaza->alternativa_i,
+            'alternativa2' => $plaza->alternativa_ii,
+            'alternativa' => $plaza->alternativa,
+            'tipo_alternativa' => $plaza->tipo_alternativa,
+            'salario' => $salary,
+        ];
     }
 
     public function suggestions(
@@ -402,7 +541,7 @@ class CatalogoExcelController extends Controller
             return response()->json(['data' => []]);
         }
 
-        $plazas = CatalogoPlaza::query()
+        $plazasFiltradas = CatalogoPlaza::query()
             ->where('tipo_personal', $personnelType)
             ->when(is_string($searchTerm) && $searchTerm !== '', function ($query) use ($searchTerm): void {
                 $search = '%'.mb_strtoupper($searchTerm).'%';
@@ -426,7 +565,12 @@ class CatalogoExcelController extends Controller
                     $query->where('clave_presupuestal', 'not like', '%'.$code.'%');
                 }
             })
-            ->when($unavailableBudgetKeys !== [], fn ($query) => $query->whereNotIn('clave_presupuestal', $unavailableBudgetKeys))
+            ->when($unavailableBudgetKeys !== [], fn ($query) => $query->whereNotIn('clave_presupuestal', $unavailableBudgetKeys));
+        $plazaIds = (clone $plazasFiltradas)
+            ->selectRaw('MIN(id)')
+            ->groupBy('clave_presupuestal');
+        $plazas = CatalogoPlaza::query()
+            ->whereIn('id', $plazaIds)
             ->orderBy('clave_presupuestal')
             ->limit(10)
             ->get([
@@ -437,6 +581,55 @@ class CatalogoExcelController extends Controller
 
         return response()->json([
             'data' => $plazas->map(static fn (CatalogoPlaza $plaza): array => [
+                'clave_presupuestal' => $plaza->clave_presupuestal,
+                'categoria' => $plaza->categoria,
+                'descripcion_plaza' => $plaza->descripcion_plaza,
+            ])->all(),
+        ]);
+    }
+
+    public function diagonalSuggestions(
+        Request $request,
+        TeachingPlazaAvailability $plazaAvailability,
+    ): JsonResponse {
+        $validated = $request->validate([
+            'q' => ['nullable', 'string', 'min:1', 'max:100'],
+            'tipo_personal' => ['nullable', Rule::in([
+                CatalogoPlaza::PERSONNEL_TEACHING,
+                CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            ])],
+        ]);
+        $personnelType = $validated['tipo_personal'] ?? CatalogoPlaza::PERSONNEL_TEACHING;
+        $searchTerm = $validated['q'] ?? null;
+        $unavailableDiagonals = $plazaAvailability->unavailableDiagonals($personnelType);
+        $plazas = CatalogoPlaza::query()
+            ->where('tipo_personal', $personnelType)
+            ->whereNotNull('diagonal')
+            ->when(
+                $unavailableDiagonals !== [],
+                fn ($query) => $query->whereNotIn('diagonal', $unavailableDiagonals),
+            )
+            ->when(is_string($searchTerm) && $searchTerm !== '', function ($query) use ($searchTerm): void {
+                $search = '%'.mb_strtoupper($searchTerm).'%';
+                $query->where(function ($query) use ($search): void {
+                    $query->where('diagonal', 'like', $search)
+                        ->orWhere('clave_presupuestal', 'like', $search)
+                        ->orWhere('descripcion_plaza', 'like', $search)
+                        ->orWhere('categoria', 'like', $search);
+                });
+            })
+            ->orderBy('diagonal')
+            ->limit(10)
+            ->get([
+                'diagonal',
+                'clave_presupuestal',
+                'categoria',
+                'descripcion_plaza',
+            ]);
+
+        return response()->json([
+            'data' => $plazas->map(static fn (CatalogoPlaza $plaza): array => [
+                'diagonal' => $plaza->diagonal,
                 'clave_presupuestal' => $plaza->clave_presupuestal,
                 'categoria' => $plaza->categoria,
                 'descripcion_plaza' => $plaza->descripcion_plaza,
