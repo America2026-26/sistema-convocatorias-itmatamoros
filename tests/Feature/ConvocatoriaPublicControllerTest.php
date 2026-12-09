@@ -565,6 +565,41 @@ class ConvocatoriaPublicControllerTest extends TestCase
         }
     }
 
+    public function test_non_teaching_docx_leaves_unselected_alternative_variables_blank(): void
+    {
+        Storage::fake('local');
+        $templatePath = 'convocatoria-plantillas/abierta-no-docente-alternativas.docx';
+        Storage::disk('local')->put($templatePath, $this->createTaggedTemplateDocx([
+            '${instituto} | ${alternativa1} | ${alternativa2}',
+        ]));
+        ConvocatoriaPlantilla::query()
+            ->where('tipo_concurso', ConvocatoriaPlantilla::TYPE_OPEN)
+            ->where('es_actual', true)
+            ->update(['es_actual' => false]);
+        ConvocatoriaPlantilla::query()->create([
+            'tipo_concurso' => ConvocatoriaPlantilla::TYPE_OPEN,
+            'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
+            'archivo_nombre' => 'Convocatoria_Abierta_No_Docente.docx',
+            'archivo_path' => $templatePath,
+            'es_actual' => true,
+        ]);
+        $convocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Abierta',
+            'detalles_especificos' => [
+                'instituto' => 'Matamoros',
+                'alternativas_seleccionadas' => [],
+                'alternativa1' => '',
+                'alternativa2' => '',
+            ],
+        ]);
+
+        $filledDocx = $this->createFilledDocxText($convocatoria);
+
+        $this->assertStringContainsString('Matamoros |  |', $filledDocx);
+        $this->assertStringNotContainsString('No aplica.', $filledDocx);
+    }
+
     public function test_open_non_docente_convocatoria_uses_the_uploaded_open_docx_template(): void
     {
         $convocatoria = $this->createConvocatoria([

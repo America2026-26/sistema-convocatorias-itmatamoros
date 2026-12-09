@@ -39,12 +39,12 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             return;
         }
 
-        const plaza = data.descripcion_plaza || data.clave_presupuestal || 'seleccionada';
+        const budgetKey = data.clave_presupuestal || 'sin clave presupuestal registrada';
         const diagonal = data.diagonal || 'sin diagonal registrada';
         const employeeName = typeof data.nombre === 'string' && data.nombre.trim() !== ''
             ? data.nombre.trim()
             : 'persona registrada';
-        dialogMessage.textContent = `La plaza ${plaza} con diagonal ${diagonal} está siendo ocupada por: ${employeeName}.`;
+        dialogMessage.textContent = `La clave presupuestal ${budgetKey} con diagonal ${diagonal} está siendo ocupada por: ${employeeName}.`;
 
         const finish = (accepted) => {
             cancelButton.removeEventListener('click', cancel);
@@ -153,11 +153,17 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             const alternativeInput = fieldset.querySelector(`[data-alternative-value="${number}"]`);
             const alternativeValue = typeof value === 'string' ? value.trim() : '';
             const isAvailable = alternativeValue !== '';
+            const hasNoCatalogAlternatives = fieldset.dataset.tipoPersonal === 'No docente'
+                && String(data.tipo_alternativa ?? '') === '0'
+                && [data.alternativa1, data.alternativa2].every(
+                    (alternative) => typeof alternative !== 'string' || alternative.trim() === '',
+                );
+            const unavailableValue = fieldset.dataset.tipoPersonal === 'No docente' ? '' : 'No aplica.';
 
             if (checkbox instanceof HTMLInputElement && alternativeInput instanceof HTMLTextAreaElement) {
-                checkbox.disabled = !isAvailable;
+                checkbox.disabled = !isAvailable && !hasNoCatalogAlternatives;
                 checkbox.checked = isAvailable;
-                alternativeInput.value = isAvailable ? alternativeValue : 'No aplica.';
+                alternativeInput.value = isAvailable ? alternativeValue : unavailableValue;
                 alternativeInput.required = isAvailable;
             }
         });

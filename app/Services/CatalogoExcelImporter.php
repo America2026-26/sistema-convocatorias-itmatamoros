@@ -13,63 +13,49 @@ use Throwable;
 
 class CatalogoExcelImporter
 {
+    private const PLAZA_COLUMNS = [
+        'ur' => 'ur',
+        'clave_presupuestal' => 'clave_presupuestal',
+        'diagonales' => 'diagonal',
+        'descripcion_de_la_plaza' => 'descripcion_plaza',
+        'categoria' => 'categoria',
+        'horas_de_la_plaza' => 'horas_plaza',
+        'adscripcion' => 'adscripcion',
+        'departamento_de_adscripcion' => 'departamento_adscripcion',
+        'area_de_conocimiento' => 'area_conocimiento',
+        'disciplina_del_area_de_conocimiento' => 'disciplina_area_conocimiento',
+        'asignaturas' => 'asignaturas',
+        'dias_de_trabajo' => 'dias_trabajo',
+        'horario_de_labores' => 'horario_labores',
+        'periodo_de_contratacion' => 'periodo_contratacion',
+        'perfil_academico_requerido' => 'perfil_academico_requerido',
+        'requisitos_reglamentarios_aplicables' => 'requisitos_reglamentarios',
+        'generales' => 'generales',
+        'alternativai' => 'alternativa_i',
+        'alternativaii' => 'alternativa_ii',
+        'tipoalternativa' => 'tipo_alternativa',
+        'nombre' => 'nombre',
+        'rfc' => 'rfc',
+        'curp' => 'curp',
+    ];
+
     /**
      * @return list<array<string, mixed>>
      */
     public function parsePlazas(UploadedFile $file): array
     {
-        $columns = [
-            'ur' => 'ur',
-            'clave_presupuestal' => 'clave_presupuestal',
-            'diagonales' => 'diagonal',
-            'descripcion_de_la_plaza' => 'descripcion_plaza',
-            'categoria' => 'categoria',
-            'horas_de_la_plaza' => 'horas_plaza',
-            'adscripcion' => 'adscripcion',
-            'departamento_de_adscripcion' => 'departamento_adscripcion',
-            'area_de_conocimiento' => 'area_conocimiento',
-            'disciplina_del_area_de_conocimiento' => 'disciplina_area_conocimiento',
-            'asignaturas' => 'asignaturas',
-            'dias_de_trabajo' => 'dias_trabajo',
-            'horario_de_labores' => 'horario_labores',
-            'periodo_de_contratacion' => 'periodo_contratacion',
-            'perfil_academico_requerido' => 'perfil_academico_requerido',
-            'requisitos_reglamentarios_aplicables' => 'requisitos_reglamentarios',
-            'generales' => 'generales',
-            'alternativai' => 'alternativa_i',
-            'alternativaii' => 'alternativa_ii',
-            'tipoalternativa' => 'tipo_alternativa',
-            'nombre' => 'nombre',
-            'rfc' => 'rfc',
-            'curp' => 'curp',
-        ];
-
-        $rows = $this->readRows($file, 'archivo_plazas', $columns, ['periodo_de_contratacion'], true);
+        $rows = $this->readRows(
+            $file,
+            'archivo_plazas',
+            self::PLAZA_COLUMNS,
+            ['periodo_de_contratacion'],
+            true,
+        );
         $diagonales = [];
 
         return array_map(function (array $row, int $index) use (&$diagonales): array {
             $datosPersonales = $this->personalData($row, 'archivo_plazas', $index + 2);
-            $tipoAlternativa = preg_replace('/\s+/', '', trim($row['tipo_alternativa'] ?? ''));
-            $alternativaI = $this->nullableText($row['alternativa_i'] ?? '');
-            $alternativaII = $this->nullableText($row['alternativa_ii'] ?? '');
-
-            if (! in_array($tipoAlternativa, ['1', '2', '1,2'], true)) {
-                throw ValidationException::withMessages([
-                    'archivo_plazas' => 'La columna TipoAlternativa de la fila '.($index + 2).' debe contener 1, 2 o 1,2.',
-                ]);
-            }
-
-            $requiereAlternativaI = in_array($tipoAlternativa, ['1', '1,2'], true);
-            $requiereAlternativaII = in_array($tipoAlternativa, ['2', '1,2'], true);
-
-            if (
-                ($requiereAlternativaI !== ($alternativaI !== null))
-                || ($requiereAlternativaII !== ($alternativaII !== null))
-            ) {
-                throw ValidationException::withMessages([
-                    'archivo_plazas' => 'Las columnas AlternativaI y alternativaII de la fila '.($index + 2).' deben coincidir con TipoAlternativa.',
-                ]);
-            }
+            $alternatives = $this->alternativeData($row, 'archivo_plazas', $index + 2);
 
             if (isset($diagonales[$datosPersonales['diagonal']])) {
                 throw ValidationException::withMessages([
@@ -108,9 +94,7 @@ class CatalogoExcelImporter
                 'requisitos_reglamentarios' => $this->nullableText($row['requisitos_reglamentarios'] ?? ''),
                 'periodo_contratacion' => $this->nullableText($row['periodo_contratacion'] ?? ''),
                 'generales' => $this->nullableText($row['generales'] ?? ''),
-                'alternativa_i' => $alternativaI,
-                'alternativa_ii' => $alternativaII,
-                'tipo_alternativa' => $tipoAlternativa,
+                ...$alternatives,
             ];
         }, $rows, array_keys($rows));
     }
@@ -120,29 +104,10 @@ class CatalogoExcelImporter
      */
     public function parsePlazasNoDocentes(UploadedFile $file): array
     {
-        $columns = [
-            'categoria' => 'categoria',
-            'clave_presupuestal' => 'clave_presupuestal',
-            'nombre' => 'nombre',
-            'rfc' => 'rfc',
-            'curp' => 'curp',
-            'diagonales' => 'diagonal',
-            'descripcion_de_la_plaza' => 'descripcion_plaza',
-            'grupo_del_puesto' => 'grupo_puesto',
-            'horas_de_la_plaza' => 'horas_plaza',
-            'dias_de_trabajo' => 'dias_trabajo',
-            'horario_de_labores' => 'horario_labores',
-            'adscripcion' => 'adscripcion',
-            'departamento_de_adscripcion' => 'departamento_adscripcion',
-            'escolaridad_minima' => 'escolaridad_minima',
-            'competencias' => 'competencias',
-            'requisitos_de_ingreso' => 'requisitos_ingreso',
-            'periodo_de_contratacion' => 'periodo_contratacion',
-        ];
         $rows = $this->readRows(
             $file,
             'archivo_plazas_no_docentes',
-            $columns,
+            self::PLAZA_COLUMNS,
             ['periodo_de_contratacion'],
             true,
         );
@@ -150,6 +115,12 @@ class CatalogoExcelImporter
 
         return array_map(function (array $row, int $index) use (&$diagonales): array {
             $datosPersonales = $this->personalData($row, 'archivo_plazas_no_docentes', $index + 2);
+            $alternatives = $this->alternativeData(
+                $row,
+                'archivo_plazas_no_docentes',
+                $index + 2,
+                true,
+            );
 
             if (isset($diagonales[$datosPersonales['diagonal']])) {
                 throw ValidationException::withMessages([
@@ -161,26 +132,87 @@ class CatalogoExcelImporter
 
             return [
                 ...$datosPersonales,
+                'ur' => $this->nullableText($row['ur'] ?? ''),
                 'clave_presupuestal' => $this->normalizeKey($row['clave_presupuestal'] ?? ''),
                 'categoria' => $this->nullableText($row['categoria'] ?? ''),
+                'grupo_puesto' => $this->nullableText($row['categoria'] ?? ''),
                 'descripcion_plaza' => $this->nullableText($row['descripcion_plaza'] ?? ''),
-                'grupo_puesto' => $this->nullableText($row['grupo_puesto'] ?? ''),
                 'horas_plaza' => $this->nullableText($row['horas_plaza'] ?? ''),
                 'dias_trabajo' => $this->nullableText($row['dias_trabajo'] ?? ''),
                 'horario_labores' => $this->nullableText($row['horario_labores'] ?? ''),
-                'area_conocimiento' => null,
-                'disciplina_area_conocimiento' => null,
-                'asignaturas' => [],
+                'area_conocimiento' => $this->nullableText($row['area_conocimiento'] ?? ''),
+                'disciplina_area_conocimiento' => $this->nullableText($row['disciplina_area_conocimiento'] ?? ''),
+                'asignaturas' => array_values(array_filter(
+                    array_map('trim', preg_split('/(?:\r\n|\r|\n|;|,|\|)+/u', $row['asignaturas'] ?? '') ?: []),
+                    static fn (string $assignment): bool => $assignment !== '',
+                )),
                 'adscripcion' => $this->nullableText($row['adscripcion'] ?? ''),
                 'departamento_adscripcion' => $this->nullableText($row['departamento_adscripcion'] ?? ''),
-                'perfil_academico_requerido' => null,
-                'requisitos_reglamentarios' => null,
+                'perfil_academico_requerido' => $this->nullableText($row['perfil_academico_requerido'] ?? ''),
+                'requisitos_reglamentarios' => $this->nullableText($row['requisitos_reglamentarios'] ?? ''),
                 'periodo_contratacion' => $this->nullableText($row['periodo_contratacion'] ?? ''),
-                'escolaridad_minima' => $this->nullableText($row['escolaridad_minima'] ?? ''),
-                'competencias' => $this->nullableText($row['competencias'] ?? ''),
-                'requisitos_ingreso' => $this->nullableText($row['requisitos_ingreso'] ?? ''),
+                'escolaridad_minima' => $this->nullableText($row['perfil_academico_requerido'] ?? ''),
+                'competencias' => $this->nullableText($row['area_conocimiento'] ?? ''),
+                'requisitos_ingreso' => $this->nullableText($row['requisitos_reglamentarios'] ?? ''),
+                'generales' => $this->nullableText($row['generales'] ?? ''),
+                ...$alternatives,
             ];
         }, $rows, array_keys($rows));
+    }
+
+    /**
+     * @param  array<string, string>  $row
+     * @return array{alternativa_i: ?string, alternativa_ii: ?string, tipo_alternativa: ?string}
+     */
+    private function alternativeData(
+        array $row,
+        string $input,
+        int $rowNumber,
+        bool $allowNoAlternatives = false,
+    ): array {
+        $tipoAlternativa = (string) preg_replace('/\s+/', '', trim($row['tipo_alternativa'] ?? ''));
+        $alternativaI = $this->nullableText($row['alternativa_i'] ?? '');
+        $alternativaII = $this->nullableText($row['alternativa_ii'] ?? '');
+
+        if ($allowNoAlternatives && $tipoAlternativa === '' && $alternativaI === null && $alternativaII === null) {
+            return [
+                'alternativa_i' => null,
+                'alternativa_ii' => null,
+                'tipo_alternativa' => null,
+            ];
+        }
+
+        $allowedAlternativeTypes = $allowNoAlternatives
+            ? ['0', '1', '2', '1,2']
+            : ['1', '2', '1,2'];
+
+        if (! in_array($tipoAlternativa, $allowedAlternativeTypes, true)) {
+            $message = $allowNoAlternatives
+                ? 'La columna TipoAlternativa de la fila '.$rowNumber.' debe contener 0, 1, 2 o 1,2.'
+                : 'La columna TipoAlternativa de la fila '.$rowNumber.' debe contener 1, 2 o 1,2.';
+
+            throw ValidationException::withMessages([
+                $input => $message,
+            ]);
+        }
+
+        $requiresAlternativeI = in_array($tipoAlternativa, ['1', '1,2'], true);
+        $requiresAlternativeII = in_array($tipoAlternativa, ['2', '1,2'], true);
+
+        if (
+            ($requiresAlternativeI !== ($alternativaI !== null))
+            || ($requiresAlternativeII !== ($alternativaII !== null))
+        ) {
+            throw ValidationException::withMessages([
+                $input => 'Las columnas AlternativaI y alternativaII de la fila '.$rowNumber.' deben coincidir con TipoAlternativa.',
+            ]);
+        }
+
+        return [
+            'alternativa_i' => $alternativaI,
+            'alternativa_ii' => $alternativaII,
+            'tipo_alternativa' => $tipoAlternativa,
+        ];
     }
 
     /**

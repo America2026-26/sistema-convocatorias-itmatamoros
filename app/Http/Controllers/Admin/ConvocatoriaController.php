@@ -439,7 +439,10 @@ class ConvocatoriaController extends Controller
         }
         $details['lugar_emision'] = trim($data['lugar']);
         $details['localidad_instituto'] = 'Matamoros, Tamaulipas';
-        $details['instituto'] = trim($data['lugar']);
+        $institute = trim((string) ($details['instituto'] ?? ''));
+        $details['instituto'] = $classification['tipo_personal'] === 'No docente'
+            ? ($institute !== '' ? $institute : 'Matamoros')
+            : trim($data['lugar']);
         $details['fecha_emision'] = $data['fecha_publicacion']
             ?? $details['fecha_emision']
             ?? $convocatoria?->fecha_publicacion?->toDateString()
@@ -794,6 +797,7 @@ class ConvocatoriaController extends Controller
             ],
             ['No docente', 'Abierta'] => [
                 ...$catalogFieldRules,
+                'instituto' => ['nullable', 'string', 'max:255'],
                 'clave_presupuestal' => ['required', 'string', 'max:100', Rule::notIn($reservedBudgetKeys)],
                 'descripcion_plaza' => ['required', 'string', 'max:500'],
                 'grupo_puesto' => ['required', 'string', 'max:150'],
@@ -804,21 +808,34 @@ class ConvocatoriaController extends Controller
                 'escolaridad_minima' => ['required', 'string', 'max:2000'],
                 'competencias' => ['required', 'string', 'max:5000'],
                 'requisitos_ingreso' => ['required', 'string', 'max:5000'],
+                'alternativas_seleccionadas' => ['nullable', 'array', 'max:2'],
+                'alternativas_seleccionadas.*' => ['required', 'string', 'distinct:strict', Rule::in(['1', '2'])],
+                'alternativa1' => ['nullable', 'string', 'max:5000'],
+                'alternativa2' => ['nullable', 'string', 'max:5000'],
             ],
             ['No docente', 'Cerrada'] => [
                 ...$catalogFieldRules,
+                'instituto' => ['nullable', 'string', 'max:255'],
                 'clave_presupuestal' => ['required', 'string', 'max:100', Rule::notIn($reservedBudgetKeys)],
                 'descripcion_plaza' => ['required', 'string', 'max:500'],
                 'grupo_puesto' => ['required', 'string', 'max:150'],
                 'categoria_vacante' => ['required', 'string', 'max:150'],
                 'salario' => ['required', 'numeric', 'min:0', 'max:9999999999'],
                 'horas' => ['required', 'string', 'max:50'],
+                'escolaridad_minima' => ['required', 'string', 'max:2000'],
+                'competencias' => ['required', 'string', 'max:5000'],
+                'requisitos_ingreso' => ['required', 'string', 'max:5000'],
+                'generales' => ['nullable', 'string', 'max:5000'],
                 'fecha_fin_vigencia' => ['required', 'date'],
                 'fecha_limite_dictamenes' => ['required', 'date'],
                 'factor_aptitud' => ['nullable', 'string', 'max:5000'],
                 'factor_conocimientos' => ['nullable', 'string', 'max:5000'],
                 'factor_disciplina' => ['nullable', 'string', 'max:5000'],
                 'factor_puntualidad' => ['nullable', 'string', 'max:5000'],
+                'alternativas_seleccionadas' => ['nullable', 'array', 'max:2'],
+                'alternativas_seleccionadas.*' => ['required', 'string', 'distinct:strict', Rule::in(['1', '2'])],
+                'alternativa1' => ['nullable', 'string', 'max:5000'],
+                'alternativa2' => ['nullable', 'string', 'max:5000'],
             ],
         };
     }
@@ -963,7 +980,10 @@ class ConvocatoriaController extends Controller
         if (! $selectionWasSubmitted && ! $selectionFieldWasSubmitted) {
             $selectedAlternatives = array_keys($availableAlternatives);
         } elseif ($availableAlternatives !== []) {
-            if ($selectedAlternatives === []) {
+            if (
+                $selectedAlternatives === []
+                && $personnelType !== CatalogoPlaza::PERSONNEL_NON_TEACHING
+            ) {
                 throw ValidationException::withMessages([
                     'detalles.alternativas_seleccionadas' => 'Selecciona al menos una alternativa disponible.',
                 ]);
@@ -976,7 +996,7 @@ class ConvocatoriaController extends Controller
             }
         }
 
-        if ($selectedAlternatives !== []) {
+        if ($selectedAlternatives !== [] || $personnelType === CatalogoPlaza::PERSONNEL_NON_TEACHING) {
             $details['alternativas_seleccionadas'] = $selectedAlternatives;
         } else {
             unset($details['alternativas_seleccionadas']);
@@ -1036,7 +1056,9 @@ class ConvocatoriaController extends Controller
         $isAutomaticTeachingCreation = $convocatoria === null
             && $classification['tipo_personal'] === 'Docente'
             && $classification['tipo_concurso'] === 'Abierta';
-        $allowsCatalogOverrides = $isAutomaticTeachingCreation || $classification['tipo_concurso'] === 'Cerrada';
+        $allowsCatalogOverrides = $isAutomaticTeachingCreation
+            || $classification['tipo_concurso'] === 'Cerrada'
+            || $classification['tipo_personal'] === 'No docente';
         if ($allowsCatalogOverrides) {
             $catalogDetails = $catalogValues;
 
@@ -1136,6 +1158,23 @@ class ConvocatoriaController extends Controller
             if ($selectedAlternatives !== []) {
                 $catalogDetails['alternativas_seleccionadas'] = $selectedAlternatives;
             }
+        } else {
+            foreach ([
+                'alternativa1' => $alternativeI,
+                'alternativa2' => $alternativeII,
+            ] as $field => $catalogValue) {
+                $alternativeNumber = $field === 'alternativa1' ? '1' : '2';
+                $isSelected = in_array($alternativeNumber, $selectedAlternatives, true);
+                $submittedValue = $details[$field] ?? null;
+
+                $catalogDetails[$field] = $isSelected
+                    ? (is_string($submittedValue) && trim($submittedValue) !== ''
+                        ? $submittedValue
+                        : ($catalogValue ?? ''))
+                    : '';
+            }
+
+            $catalogDetails['alternativas_seleccionadas'] = $selectedAlternatives;
         }
 
         $request->merge([

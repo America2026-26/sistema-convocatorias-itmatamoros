@@ -185,12 +185,34 @@
                                 <input id="archivo_plazas_no_docentes" name="archivo_plazas_no_docentes" type="file" accept=".xls,.xlsx" required
                                     class="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2">
                                 <p class="mt-1 text-xs leading-5 text-gray-500">
-                                    Encabezados personales: NOMBRE, RFC, CURP y DIAGONALES. También requiere CATEGORIA,
-                                    CLAVE PRESUPUESTAL, DESCRIPCION DE LA PLAZA, GRUPO DEL PUESTO,
-                                    HORAS DE LA PLAZA, DIAS DE TRABAJO, HORARIO DE LABORES, ADSCRIPCION,
-                                    DEPARTAMENTO DE ADSCRIPCION, ESCOLARIDAD MINIMA, COMPETENCIAS y REQUISITOS DE INGRESO.
-                                    PERIODO DE CONTRATACION es opcional. Cada diagonal debe ser unica dentro del archivo.
+                                    Usa exactamente los mismos 23 encabezados y el mismo orden que el Excel de Información Personal Docente:
+                                    UR, CLAVE PRESUPUESTAL, DIAGONALES, DESCRIPCION DE LA PLAZA, CATEGORIA,
+                                    HORAS DE LA PLAZA, ADSCRIPCION, DEPARTAMENTO DE ADSCRIPCION, AREA DE CONOCIMIENTO,
+                                    DISCIPLINA DEL AREA DE CONOCIMIENTO, ASIGNATURAS, DIAS DE TRABAJO, HORARIO DE LABORES,
+                                    PERIODO DE CONTRATACION, PERFIL ACADEMICO REQUERIDO, REQUISITOS REGLAMENTARIOS APLICABLES,
+                                    GENERALES, AlternativaI, alternativaII, TipoAlternativa, NOMBRE, RFC y CURP.
+                                    Cada diagonal debe ser única dentro del archivo.
                                     Para indicar una plaza vacante, deja NOMBRE, RFC y CURP vacíos; la diagonal sigue siendo obligatoria.
+                                </p>
+                                <details class="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
+                                    <summary class="cursor-pointer font-semibold">Reglas para las alternativas no docentes</summary>
+                                    <p class="mt-2 leading-6">
+                                        Si el puesto no tiene alternativas, deja vacías <code>AlternativaI</code> y
+                                        <code>alternativaII</code> y escribe <code>0</code> en <code>TipoAlternativa</code>.
+                                        En la convocatoria, ambas opciones iniciarán vacías y podrán marcarse y capturarse
+                                        manualmente. Para una alternativa,
+                                        llena solo la columna correspondiente y escribe <code>1</code> o <code>2</code> en
+                                        <code>TipoAlternativa</code>; para ambas, llena las dos columnas y usa <code>1,2</code>.
+                                        Al crear la convocatoria puedes aplicar ninguna, una o las dos opciones.
+                                    </p>
+                                </details>
+                                <a href="{{ asset('ejemplos/informacion_personal_docente.xlsx') }}"
+                                    download="informacion_personal_no_docente.xlsx"
+                                    class="text-sm font-semibold text-rose-900 underline hover:text-rose-700">
+                                    Descargar plantilla de Información Personal No Docente (.xlsx)
+                                </a>
+                                <p class="text-xs leading-5 text-gray-500">
+                                    La plantilla comparte los mismos encabezados; agrega una fila por plaza no docente antes de importarla.
                                 </p>
                                 @error('archivo_plazas_no_docentes')
                                     <p class="mt-1 text-sm text-red-700">{{ $message }}</p>

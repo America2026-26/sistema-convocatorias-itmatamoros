@@ -39,7 +39,14 @@
     data-diagonal-suggestions-url="{{ route('admin.catalogos-excel.plazas.diagonal.suggestions') }}"
     data-number-suggestion-url="{{ route('admin.convocatorias.number-suggestion') }}"
     data-number-initial-suggestion="{{ $convocatoria?->numero_convocatoria ?? $numberSuggestionValue }}"
-    data-publication-date="{{ $publicationDate }}" @if(! $isEdit) data-auto-close-end @endif
+    data-publication-date="{{ $publicationDate }}"
+    @if (! $isEdit) data-auto-close-end @endif
+    @if (! $isEditing) data-publication-driven-creation @endif
+    @if ($isEdit) data-editing-convocatoria @endif
+    @if ($isEditableAutomaticClosingDate) data-editable-auto-close-end @endif
+    @if ($isEdit && $tipoConcurso === 'Cerrada') data-preserve-catalog-values @endif
+    @if ($isAutomaticTeachingCreation) data-automatic-teaching-creation @endif
+    class="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
 
     <fieldset class="space-y-3 rounded-lg border border-gray-200 p-4">
         <legend class="px-2 text-base font-semibold text-gray-900">Horarios de recepción de documentos</legend>
@@ -60,12 +67,6 @@
         </div>
     </fieldset>
 
-    @if (! $isEditing) data-publication-driven-creation @endif
-    @if ($isEdit) data-editing-convocatoria @endif
-    @if ($isEditableAutomaticClosingDate) data-editable-auto-close-end @endif
-    @if ($isEdit && $tipoConcurso === 'Cerrada') data-preserve-catalog-values @endif
-    @if ($isAutomaticTeachingCreation) data-automatic-teaching-creation @endif
-    class="space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
     @csrf
     @if ($method !== 'POST')
         @method($method)
@@ -491,6 +492,12 @@
         ])
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
+                <label for="detalles_instituto_no_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Instituto Tecnológico de:</label>
+                <input id="detalles_instituto_no_docente_abierta" name="detalles[instituto]"
+                    value="{{ old('detalles.instituto', $details['instituto'] ?? 'Matamoros') }}"
+                    maxlength="255" class="{{ $controlClasses }}">
+            </div>
+            <div>
                 <label for="detalles_clave_presupuestal_no_docente" class="mb-1 block text-sm font-semibold text-gray-700">Clave presupuestal</label>
                 <div class="relative">
                     <input id="detalles_clave_presupuestal_no_docente" name="detalles[clave_presupuestal]"
@@ -518,6 +525,18 @@
                 <input id="detalles_categoria_nivel_no_docente" name="detalles[categoria_nivel]" value="{{ old('detalles.categoria_nivel', $details['categoria_nivel'] ?? '') }}" required maxlength="150" class="{{ $controlClasses }}">
             </div>
             <div>
+                <label for="detalles_ur_no_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">UR</label>
+                <input id="detalles_ur_no_docente_abierta" name="detalles[ur]"
+                    value="{{ old('detalles.ur', $details['ur'] ?? '') }}" maxlength="100"
+                    data-catalog-preview="ur" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_jornada_no_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Jornada</label>
+                <input id="detalles_jornada_no_docente_abierta" name="detalles[jornada]"
+                    value="{{ old('detalles.jornada', $details['jornada'] ?? '') }}" maxlength="50"
+                    data-catalog-preview="jornada" class="{{ $controlClasses }}">
+            </div>
+            <div>
                 <label for="detalles_salario_no_docente" class="mb-1 block text-sm font-semibold text-gray-700">Salario mensual (MXN)</label>
                 <input id="detalles_salario_no_docente" type="number" name="detalles[salario]" value="{{ old('detalles.salario', $details['salario'] ?? '') }}" min="0" step="0.01" required class="{{ $controlClasses }}">
             </div>
@@ -540,6 +559,13 @@
                 <textarea id="detalles_{{ $field }}" name="detalles[{{ $field }}]" rows="3" maxlength="5000" required class="{{ $controlClasses }}">{{ old('detalles.'.$field, $details[$field] ?? '') }}</textarea>
             </div>
         @endforeach
+        <div>
+            <label for="detalles_generales_no_docente_abierta" class="mb-1 block text-sm font-semibold text-gray-700">Generales</label>
+            <textarea id="detalles_generales_no_docente_abierta" name="detalles[generales]" rows="3"
+                maxlength="5000" data-catalog-preview="generales"
+                class="{{ $controlClasses }}">{{ old('detalles.generales', $details['generales'] ?? '') }}</textarea>
+        </div>
+        @include('admin.convocatorias._teaching-alternatives', ['fieldPrefix' => 'no_docente_abierta'])
     </fieldset>
 
     <fieldset data-convocatoria-details data-tipo-personal="No docente" data-tipo-concurso="Cerrada"
@@ -567,6 +593,12 @@
         </div>
         @endif
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+                <label for="detalles_instituto_no_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Instituto Tecnológico de:</label>
+                <input id="detalles_instituto_no_docente_cerrada" name="detalles[instituto]"
+                    value="{{ old('detalles.instituto', $details['instituto'] ?? 'Matamoros') }}"
+                    maxlength="255" class="{{ $controlClasses }}">
+            </div>
             <div>
                 <label for="detalles_clave_presupuestal_no_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Clave presupuestal</label>
                 <div class="relative">
@@ -601,12 +633,43 @@
                     required maxlength="50" class="{{ $controlClasses }}">
             </div>
             <div>
+                <label for="detalles_ur_no_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">UR</label>
+                <input id="detalles_ur_no_docente_cerrada" name="detalles[ur]"
+                    value="{{ old('detalles.ur', $details['ur'] ?? '') }}" maxlength="100"
+                    data-catalog-preview="ur" class="{{ $controlClasses }}">
+            </div>
+            <div>
+                <label for="detalles_jornada_no_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Jornada</label>
+                <input id="detalles_jornada_no_docente_cerrada" name="detalles[jornada]"
+                    value="{{ old('detalles.jornada', $details['jornada'] ?? '') }}" maxlength="50"
+                    data-catalog-preview="jornada" class="{{ $controlClasses }}">
+            </div>
+            <div>
                 <label for="detalles_salario_no_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Salario mensual (MXN)</label>
                 <input id="detalles_salario_no_docente_cerrada" type="number" name="detalles[salario]"
                     value="{{ old('detalles.salario', $details['salario'] ?? '') }}"
                     min="0" step="0.01" required class="{{ $controlClasses }}">
             </div>
         </div>
+        @foreach ([
+            'escolaridad_minima' => 'Escolaridad mínima',
+            'competencias' => 'Competencias requeridas',
+            'requisitos_ingreso' => 'Requisitos institucionales de ingreso',
+        ] as $field => $label)
+            <div>
+                <label for="detalles_{{ $field }}_no_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">{{ $label }}</label>
+                <textarea id="detalles_{{ $field }}_no_docente_cerrada" name="detalles[{{ $field }}]" rows="3"
+                    maxlength="5000" required data-catalog-preview="{{ $field }}"
+                    class="{{ $controlClasses }}">{{ old('detalles.'.$field, $details[$field] ?? '') }}</textarea>
+            </div>
+        @endforeach
+        <div>
+            <label for="detalles_generales_no_docente_cerrada" class="mb-1 block text-sm font-semibold text-gray-700">Generales</label>
+            <textarea id="detalles_generales_no_docente_cerrada" name="detalles[generales]" rows="3"
+                maxlength="5000" data-catalog-preview="generales"
+                class="{{ $controlClasses }}">{{ old('detalles.generales', $details['generales'] ?? '') }}</textarea>
+        </div>
+        @include('admin.convocatorias._teaching-alternatives', ['fieldPrefix' => 'no_docente_cerrada'])
     </fieldset>
 
     @if ($isEdit)

@@ -996,6 +996,57 @@ class DictaminadorWorkspaceTest extends TestCase
         }
     }
 
+    public function test_non_teaching_forms_allow_optional_alternatives_and_show_the_institute_field(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
+            $this->actingAs($admin)
+                ->get(route('admin.convocatorias.create', [
+                    'tipo_personal' => 'No docente',
+                    'tipo_concurso' => $tipoConcurso,
+                ]))
+                ->assertOk()
+                ->assertSee('data-employee-plaza-dialog', false)
+                ->assertSee('data-plaza-catalog-diagonal', false)
+                ->assertSee('data-plaza-catalog-key', false)
+                ->assertSee('name="detalles[instituto]"', false)
+                ->assertSee('Instituto Tecnológico de:')
+                ->assertSee('value="Matamoros"', false)
+                ->assertSee('name="detalles[alternativas_seleccionadas][]"', false)
+                ->assertSee('data-alternative-checkbox="1"', false)
+                ->assertSee('data-alternative-checkbox="2"', false);
+        }
+    }
+
+    public function test_convocatoria_form_attributes_render_on_the_form_instead_of_as_text(): void
+    {
+        $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->get(route('admin.convocatorias.create', [
+                'tipo_personal' => 'No docente',
+                'tipo_concurso' => 'Abierta',
+            ]))
+            ->assertOk();
+
+        $document = new \DOMDocument;
+        $previousLibxmlErrorSetting = libxml_use_internal_errors(true);
+        try {
+            $document->loadHTML($response->getContent());
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousLibxmlErrorSetting);
+        }
+
+        $forms = (new \DOMXPath($document))->query('//form[@data-convocatoria-form]');
+        $this->assertNotFalse($forms);
+        $form = $forms->item(0);
+        $this->assertInstanceOf(\DOMElement::class, $form);
+
+        $this->assertTrue($form->hasAttribute('data-publication-driven-creation'));
+        $this->assertStringContainsString('bg-white', $form->getAttribute('class'));
+        $this->assertStringNotContainsString('data-publication-driven-creation', $form->textContent);
+    }
+
     public function test_convocatoria_creation_forms_hide_title_and_optional_additional_requirements(): void
     {
         $this->travelTo('2026-12-01 12:00:00');
@@ -1446,6 +1497,198 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertSame('2027-01-30', $convocatoria->detalles_especificos['fecha_fin_vigencia']);
         $this->assertSame('2027-01-30', $convocatoria->detalles_especificos['fecha_limite_dictamenes']);
         $this->assertSame('14000.00', $convocatoria->salario);
+    }
+
+    public function test_non_teaching_convocatorias_allow_none_one_or_both_catalog_alternatives(): void
+    {
+        $this->travelTo('2026-12-01 12:00:00');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $selections = [
+            'none' => [],
+            'one' => ['1'],
+            'both' => ['1', '2'],
+        ];
+
+        foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
+            foreach ($selections as $selectionName => $selectedAlternatives) {
+                $budgetKey = 'ND-'.mb_strtoupper($tipoConcurso).'-'.mb_strtoupper($selectionName);
+                $diagonal = 'DIA-'.mb_strtoupper($tipoConcurso).'-'.mb_strtoupper($selectionName);
+                CatalogoPlaza::query()->create([
+                    'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+                    'clave_presupuestal' => $budgetKey,
+                    'diagonal' => $diagonal,
+                    'categoria' => 'Técnico administrativo',
+                    'descripcion_plaza' => 'Puesto administrativo de prueba',
+                    'grupo_puesto' => 'Grupo administrativo',
+                    'horas_plaza' => '40',
+                    'dias_trabajo' => 'Lunes a viernes',
+                    'horario_labores' => '08:00 a 16:00',
+                    'adscripcion' => 'Instituto',
+                    'escolaridad_minima' => 'Licenciatura',
+                    'competencias' => 'Organización',
+                    'requisitos_ingreso' => 'Experiencia comprobable',
+                    'alternativa_i' => 'Entregar una propuesta',
+                    'alternativa_ii' => 'Presentar una evaluación',
+                    'tipo_alternativa' => '1,2',
+                ]);
+                CatalogoSalario::query()->create([
+                    'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+                    'clave_presupuestal' => $budgetKey,
+                    'sueldo_mensual' => '18000.00',
+                ]);
+
+                $data = $this->convocatoriaData();
+                $data['tipo_personal'] = 'No docente';
+                $data['tipo_concurso'] = $tipoConcurso;
+                $data['detalles'] = [
+                    'diagonal' => $diagonal,
+                    'instituto' => 'Matamoros editable',
+                    'alternativas_seleccionadas' => $selectedAlternatives,
+                    'alternativa1' => 'Propuesta editable',
+                    'alternativa2' => 'Evaluación editable',
+                ];
+                $response = $this->actingAs($administrator)
+                    ->post(route('admin.convocatorias.store'), [
+                        ...$data,
+                        'alternativas_seleccionadas_present' => '1',
+                    ]);
+
+                $response->assertRedirect(route('admin.convocatorias.index'));
+
+                $details = Convocatoria::query()->latest('id')->firstOrFail()->detalles_especificos;
+                $this->assertSame($selectedAlternatives, $details['alternativas_seleccionadas']);
+                $this->assertSame('Matamoros editable', $details['instituto']);
+                $this->assertSame(
+                    in_array('1', $selectedAlternatives, true) ? 'Propuesta editable' : '',
+                    $details['alternativa1'],
+                );
+                $this->assertSame(
+                    in_array('2', $selectedAlternatives, true) ? 'Evaluación editable' : '',
+                    $details['alternativa2'],
+                );
+            }
+        }
+
+        $this->assertDatabaseCount('convocatorias', 6);
+    }
+
+    public function test_non_teaching_zero_catalog_alternatives_can_be_entered_manually(): void
+    {
+        $this->travelTo('2026-12-01 12:00:00');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
+            $budgetKey = 'ND-ZERO-'.mb_strtoupper($tipoConcurso);
+            $diagonal = 'DIA-ZERO-'.mb_strtoupper($tipoConcurso);
+            CatalogoPlaza::query()->create([
+                'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+                'clave_presupuestal' => $budgetKey,
+                'diagonal' => $diagonal,
+                'categoria' => 'Técnico administrativo',
+                'descripcion_plaza' => 'Puesto administrativo sin alternativas de catálogo',
+                'grupo_puesto' => 'Grupo administrativo',
+                'horas_plaza' => '40',
+                'dias_trabajo' => 'Lunes a viernes',
+                'horario_labores' => '08:00 a 16:00',
+                'adscripcion' => 'Instituto',
+                'escolaridad_minima' => 'Licenciatura',
+                'competencias' => 'Organización',
+                'requisitos_ingreso' => 'Experiencia comprobable',
+                'alternativa_i' => null,
+                'alternativa_ii' => null,
+                'tipo_alternativa' => '0',
+            ]);
+            CatalogoSalario::query()->create([
+                'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+                'clave_presupuestal' => $budgetKey,
+                'sueldo_mensual' => '18000.00',
+            ]);
+
+            $data = $this->convocatoriaData();
+            $data['tipo_personal'] = 'No docente';
+            $data['tipo_concurso'] = $tipoConcurso;
+            $data['detalles'] = [
+                'diagonal' => $diagonal,
+                'alternativas_seleccionadas' => ['1', '2'],
+                'alternativa1' => 'Alternativa uno capturada manualmente',
+                'alternativa2' => 'Alternativa dos capturada manualmente',
+            ];
+
+            $this->actingAs($administrator)
+                ->post(route('admin.convocatorias.store'), [
+                    ...$data,
+                    'alternativas_seleccionadas_present' => '1',
+                ])
+                ->assertRedirect(route('admin.convocatorias.index'));
+
+            $details = Convocatoria::query()->latest('id')->firstOrFail()->detalles_especificos;
+            $this->assertSame(['1', '2'], $details['alternativas_seleccionadas']);
+            $this->assertSame('Alternativa uno capturada manualmente', $details['alternativa1']);
+            $this->assertSame('Alternativa dos capturada manualmente', $details['alternativa2']);
+        }
+
+        $this->assertDatabaseCount('convocatorias', 2);
+    }
+
+    public function test_non_teaching_diagonal_with_employee_data_can_be_selected(): void
+    {
+        $this->travelTo('2026-12-01 12:00:00');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
+            $budgetKey = 'ND-OCCUPIED-'.mb_strtoupper($tipoConcurso);
+            $diagonal = 'DIA-OCCUPIED-'.mb_strtoupper($tipoConcurso);
+            CatalogoPlaza::query()->create([
+                'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+                'clave_presupuestal' => $budgetKey,
+                'diagonal' => $diagonal,
+                'nombre' => 'María López Ruiz',
+                'rfc' => 'ABC001231XYZ',
+                'curp' => 'ABCD001231MDFXXX01',
+                'categoria' => 'Técnico administrativo',
+                'descripcion_plaza' => 'Puesto administrativo ocupado',
+                'grupo_puesto' => 'Grupo administrativo',
+                'horas_plaza' => '40',
+                'dias_trabajo' => 'Lunes a viernes',
+                'horario_labores' => '08:00 a 16:00',
+                'adscripcion' => 'Instituto',
+                'escolaridad_minima' => 'Licenciatura',
+                'competencias' => 'Organización',
+                'requisitos_ingreso' => 'Experiencia comprobable',
+                'alternativa_i' => null,
+                'alternativa_ii' => null,
+                'tipo_alternativa' => '0',
+            ]);
+            CatalogoSalario::query()->create([
+                'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+                'clave_presupuestal' => $budgetKey,
+                'sueldo_mensual' => '18000.00',
+            ]);
+
+            $data = $this->convocatoriaData();
+            $data['tipo_personal'] = 'No docente';
+            $data['tipo_concurso'] = $tipoConcurso;
+            $data['detalles'] = [
+                'diagonal' => $diagonal,
+                'alternativas_seleccionadas' => [],
+            ];
+
+            $this->actingAs($administrator)
+                ->post(route('admin.convocatorias.store'), [
+                    ...$data,
+                    'alternativas_seleccionadas_present' => '1',
+                ])
+                ->assertRedirect(route('admin.convocatorias.index'));
+
+            $details = Convocatoria::query()->latest('id')->firstOrFail()->detalles_especificos;
+            $this->assertSame($budgetKey, $details['clave_presupuestal']);
+            $this->assertSame($diagonal, $details['diagonal']);
+            $this->assertArrayNotHasKey('nombre', $details);
+            $this->assertArrayNotHasKey('rfc', $details);
+            $this->assertArrayNotHasKey('curp', $details);
+        }
+
+        $this->assertDatabaseCount('convocatorias', 2);
     }
 
     public function test_closed_docente_convocatoria_uses_catalog_category_and_all_default_processes(): void

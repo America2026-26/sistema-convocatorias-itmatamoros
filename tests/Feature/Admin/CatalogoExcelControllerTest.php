@@ -38,12 +38,15 @@ class CatalogoExcelControllerTest extends TestCase
             ->assertSee('name="archivo_salarios_no_docentes"', false)
             ->assertSee('Historial de archivos importados')
             ->assertSee('download="informacion_personal_docente.xlsx"', false)
+            ->assertSee('download="informacion_personal_no_docente.xlsx"', false)
             ->assertSee('download="plazas_sueldos_mensuales.xlsx"', false)
             ->assertSee('<details data-catalog-history', false)
             ->assertDontSee('<details data-catalog-history open', false)
             ->assertSee('Guía PDF pendiente de carga')
             ->assertDontSee('data-catalog-dialog')
             ->assertSee('Ver orden de columnas del Excel docente')
+            ->assertSee('mismos 23 encabezados y el mismo orden')
+            ->assertSee('Al crear la convocatoria puedes aplicar ninguna, una o las dos opciones.')
             ->assertSeeInOrder([
                 'UR',
                 'CLAVE PRESUPUESTAL',
@@ -248,11 +251,17 @@ class CatalogoExcelControllerTest extends TestCase
             'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
             'clave_presupuestal' => 'SHARED-001',
             'nombre' => 'Ana López Ruiz',
+            'ur' => 'ITM-ND',
             'diagonal' => 'DIA-ND-SHARED-001',
-            'grupo_puesto' => 'Grupo técnico',
+            'grupo_puesto' => 'Técnico',
+            'perfil_academico_requerido' => 'Licenciatura',
+            'requisitos_reglamentarios' => 'Acreditar experiencia',
             'escolaridad_minima' => 'Licenciatura',
             'competencias' => 'Atención y soporte',
             'requisitos_ingreso' => 'Acreditar experiencia',
+            'alternativa_i' => null,
+            'alternativa_ii' => null,
+            'tipo_alternativa' => null,
         ]);
         $this->assertDatabaseHas('catalogo_salarios', [
             'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
@@ -265,6 +274,62 @@ class CatalogoExcelControllerTest extends TestCase
             'sueldo_mensual' => '18000.00',
         ]);
         $this->assertDatabaseCount('catalogo_excels', 4);
+    }
+
+    public function test_non_teaching_import_accepts_zero_one_or_two_alternatives_in_the_shared_format(): void
+    {
+        Storage::fake('local');
+        $rows = $this->nonTeachingPlazaRows('ND-NONE');
+        $columns = array_flip($rows[0]);
+        $rows[1][$columns['TipoAlternativa']] = '0';
+
+        $oneAlternative = $this->nonTeachingPlazaRows('ND-ONE')[1];
+        $oneAlternative[$columns['AlternativaI']] = 'Entregar una propuesta administrativa';
+        $oneAlternative[$columns['TipoAlternativa']] = '1';
+
+        $twoAlternatives = $this->nonTeachingPlazaRows('ND-TWO')[1];
+        $twoAlternatives[$columns['AlternativaI']] = 'Entregar una propuesta administrativa';
+        $twoAlternatives[$columns['alternativaII']] = 'Presentar una evaluación';
+        $twoAlternatives[$columns['TipoAlternativa']] = '1,2';
+        $rows[] = $oneAlternative;
+        $rows[] = $twoAlternatives;
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('admin.catalogos-excel.store'), [
+                'archivo_plazas_no_docentes' => $this->excelFile('plazas-no-docentes-alternativas.xlsx', $rows),
+            ])
+            ->assertRedirect(route('admin.catalogos-excel.index'));
+
+        $this->assertDatabaseHas('catalogo_plazas', [
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => 'ND-NONE',
+            'alternativa_i' => null,
+            'alternativa_ii' => null,
+            'tipo_alternativa' => '0',
+        ]);
+        $this->assertDatabaseHas('catalogo_plazas', [
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => 'ND-ONE',
+            'alternativa_i' => 'Entregar una propuesta administrativa',
+            'alternativa_ii' => null,
+            'tipo_alternativa' => '1',
+        ]);
+        $this->assertDatabaseHas('catalogo_plazas', [
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => 'ND-TWO',
+            'alternativa_i' => 'Entregar una propuesta administrativa',
+            'alternativa_ii' => 'Presentar una evaluación',
+            'tipo_alternativa' => '1,2',
+        ]);
+
+        $this->getJson(route('admin.catalogos-excel.plazas.diagonal.lookup', [
+            'diagonal' => 'DIA-ND-ND-NONE',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.tipo_alternativa', '0')
+            ->assertJsonPath('data.alternativa1', null)
+            ->assertJsonPath('data.alternativa2', null);
     }
 
     public function test_import_allows_vacant_positions_without_personal_identity(): void
@@ -588,11 +653,12 @@ class CatalogoExcelControllerTest extends TestCase
         $teachingRows[] = $secondTeachingRow;
 
         $nonTeachingRows = $this->nonTeachingPlazaRows('SHARED-001');
+        $nonTeachingColumns = array_flip($nonTeachingRows[0]);
         $secondNonTeachingRow = $nonTeachingRows[1];
-        $secondNonTeachingRow[2] = 'Beatriz López Ruiz';
-        $secondNonTeachingRow[3] = 'BELA001231XYZ';
-        $secondNonTeachingRow[4] = 'BELA001231MDFXXX02';
-        $secondNonTeachingRow[5] = 'DIA-ND-SHARED-001-02';
+        $secondNonTeachingRow[$nonTeachingColumns['NOMBRE']] = 'Beatriz López Ruiz';
+        $secondNonTeachingRow[$nonTeachingColumns['RFC']] = 'BELA001231XYZ';
+        $secondNonTeachingRow[$nonTeachingColumns['CURP']] = 'BELA001231MDFXXX02';
+        $secondNonTeachingRow[$nonTeachingColumns['DIAGONALES']] = 'DIA-ND-SHARED-001-02';
         $nonTeachingRows[] = $secondNonTeachingRow;
 
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
@@ -621,7 +687,8 @@ class CatalogoExcelControllerTest extends TestCase
         $teachingRows = $this->plazaRows('DOC-001');
         $teachingColumns = array_flip($teachingRows[0]);
         $nonTeachingRows = $this->nonTeachingPlazaRows('ND-001');
-        $nonTeachingRows[1][5] = $teachingRows[1][$teachingColumns['DIAGONALES']];
+        $nonTeachingColumns = array_flip($nonTeachingRows[0]);
+        $nonTeachingRows[1][$nonTeachingColumns['DIAGONALES']] = $teachingRows[1][$teachingColumns['DIAGONALES']];
 
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->from(route('admin.catalogos-excel.index'))
@@ -858,6 +925,44 @@ class CatalogoExcelControllerTest extends TestCase
             ->assertJsonPath('data.has_employee_data', true)
             ->assertJsonPath('data.area_conocimiento', 'Ciencias exactas')
             ->assertJsonPath('data.salario', '28500.75');
+    }
+
+    public function test_non_teaching_diagonal_suggestions_include_plazas_with_personal_data(): void
+    {
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => 'ND-EMP-001',
+            'diagonal' => 'DIA-ND-EMP-001',
+            'nombre' => 'María López Ruiz',
+            'rfc' => 'ABC001231XYZ',
+            'curp' => 'ABCD001231MDFXXX01',
+            'descripcion_plaza' => 'Puesto administrativo ocupado',
+        ]);
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($administrator)
+            ->getJson(route('admin.catalogos-excel.plazas.diagonal.suggestions', [
+                'q' => 'DIA-ND-EMP',
+                'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.diagonal', 'DIA-ND-EMP-001')
+            ->assertJsonPath('data.0.clave_presupuestal', 'ND-EMP-001');
+
+        $response = $this->getJson(route('admin.catalogos-excel.plazas.diagonal.lookup', [
+            'diagonal' => 'DIA-ND-EMP-001',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+        ]));
+
+        $response
+            ->assertOk()
+            ->assertJsonPath('data.diagonal', 'DIA-ND-EMP-001')
+            ->assertJsonPath('data.clave_presupuestal', 'ND-EMP-001')
+            ->assertJsonPath('data.nombre', 'María López Ruiz')
+            ->assertJsonPath('data.has_employee_data', true);
+        $this->assertArrayNotHasKey('rfc', $response->json('data'));
+        $this->assertArrayNotHasKey('curp', $response->json('data'));
     }
 
     public function test_diagonal_suggestions_keep_other_diagonals_with_the_same_budget_key_available(): void
@@ -1203,42 +1308,54 @@ class CatalogoExcelControllerTest extends TestCase
     {
         return [
             [
-                'CATEGORIA',
+                'UR',
                 'CLAVE PRESUPUESTAL',
+                'DIAGONALES',
+                'DESCRIPCION DE LA PLAZA',
+                'CATEGORIA',
+                'HORAS DE LA PLAZA',
+                'ADSCRIPCION',
+                'DEPARTAMENTO DE ADSCRIPCION',
+                'AREA DE CONOCIMIENTO',
+                'DISCIPLINA DEL AREA DE CONOCIMIENTO',
+                'ASIGNATURAS',
+                'DIAS DE TRABAJO',
+                'HORARIO DE LABORES',
+                'PERIODO DE CONTRATACION',
+                'PERFIL ACADEMICO REQUERIDO',
+                'REQUISITOS REGLAMENTARIOS APLICABLES',
+                'GENERALES',
+                'AlternativaI',
+                'alternativaII',
+                'TipoAlternativa',
                 'NOMBRE',
                 'RFC',
                 'CURP',
-                'DIAGONALES',
-                'DESCRIPCION DE LA PLAZA',
-                'GRUPO DEL PUESTO',
-                'HORAS DE LA PLAZA',
-                'DIAS DE TRABAJO',
-                'HORARIO DE LABORES',
-                'ADSCRIPCION',
-                'DEPARTAMENTO DE ADSCRIPCION',
-                'ESCOLARIDAD MINIMA',
-                'COMPETENCIAS',
-                'REQUISITOS DE INGRESO',
-                'PERIODO DE CONTRATACION',
             ],
             [
-                'Técnico',
+                'ITM-ND',
                 $key,
+                'DIA-ND-'.$key,
+                'Soporte de sistemas',
+                'Técnico',
+                '40',
+                'Instituto',
+                'Departamento de Sistemas',
+                'Atención y soporte',
+                'Administración de sistemas',
+                '',
+                'Lunes a viernes',
+                '08:00 a 16:00',
+                '12 meses',
+                'Licenciatura',
+                'Acreditar experiencia',
+                'Experiencia administrativa',
+                '',
+                '',
+                '',
                 'Ana López Ruiz',
                 'ABC001231XYZ',
                 'ABCD001231HDFXXX01',
-                'DIA-ND-'.$key,
-                'Soporte de sistemas',
-                'Grupo técnico',
-                '40',
-                'Lunes a viernes',
-                '08:00 a 16:00',
-                'Instituto',
-                'Departamento de Sistemas',
-                'Licenciatura',
-                'Atención y soporte',
-                'Acreditar experiencia',
-                '12 meses',
             ],
         ];
     }

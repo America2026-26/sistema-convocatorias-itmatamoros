@@ -492,8 +492,8 @@ class ConvocatoriaDocxPdfGenerator
             'perfil_academico' => $this->detail($details, 'perfil_academico', ''),
             'requisitos_reglamentarios' => $this->detail($details, 'requisitos_reglamentarios', ''),
             'generales' => $this->detail($details, 'generales', ''),
-            'alternativa1' => $this->alternativeValue($details, '1'),
-            'alternativa2' => $this->alternativeValue($details, '2'),
+            'alternativa1' => $this->alternativeValue($details, '1', ! $isTeaching),
+            'alternativa2' => $this->alternativeValue($details, '2', ! $isTeaching),
             'periodo_contratacion' => $contractPeriod,
             'requisitos_ingreso' => $entryRequirements,
             'lugar_recepcion' => $this->detail(
@@ -812,8 +812,11 @@ class ConvocatoriaDocxPdfGenerator
     /**
      * @param  array<string, mixed>  $details
      */
-    private function alternativeValue(array $details, string $number): string
-    {
+    private function alternativeValue(
+        array $details,
+        string $number,
+        bool $allowBlankWhenNotSelected = false,
+    ): string {
         $field = 'alternativa'.$number;
 
         if (array_key_exists('alternativas_seleccionadas', $details)) {
@@ -825,13 +828,13 @@ class ConvocatoriaDocxPdfGenerator
             );
 
             return in_array($number, $selectedAlternatives, true)
-                ? $this->detail($details, $field, 'Por definir')
-                : 'No aplica.';
+                ? $this->detail($details, $field, $allowBlankWhenNotSelected ? '' : 'Por definir')
+                : ($allowBlankWhenNotSelected ? '' : 'No aplica.');
         }
 
         return (string) ($details['tipo_alternativa'] ?? '') === $number
-            ? $this->detail($details, 'alternativa', 'Por definir')
-            : 'No aplica.';
+            ? $this->detail($details, 'alternativa', $allowBlankWhenNotSelected ? '' : 'Por definir')
+            : ($allowBlankWhenNotSelected ? '' : 'No aplica.');
     }
 
     private function activeTemplatePath(string $tipoConcurso): string
