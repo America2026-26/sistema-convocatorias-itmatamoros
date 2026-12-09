@@ -681,6 +681,43 @@ class CatalogoExcelControllerTest extends TestCase
         ]);
     }
 
+    public function test_repeated_budget_keys_are_allowed_in_teaching_and_non_teaching_salary_catalogs(): void
+    {
+        Storage::fake('local');
+        $teachingSalaryRows = [
+            ['CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
+            ['SHARED-SALARY-001', '24500.50'],
+            ['SHARED-SALARY-001', '25000.00'],
+        ];
+        $nonTeachingSalaryRows = [
+            ['CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
+            ['SHARED-SALARY-001', '18000.00'],
+            ['SHARED-SALARY-001', '18500.00'],
+        ];
+
+        $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('admin.catalogos-excel.store'), [
+                'archivo_salarios' => $this->excelFile('salarios-repetidos.xlsx', $teachingSalaryRows),
+                'archivo_salarios_no_docentes' => $this->excelFile(
+                    'salarios-no-docentes-repetidos.xlsx',
+                    $nonTeachingSalaryRows,
+                ),
+            ]);
+
+        $response->assertRedirect(route('admin.catalogos-excel.index'));
+        $this->assertDatabaseCount('catalogo_salarios', 4);
+        $this->assertDatabaseHas('catalogo_salarios', [
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => 'SHARED-SALARY-001',
+            'sueldo_mensual' => '25000.00',
+        ]);
+        $this->assertDatabaseHas('catalogo_salarios', [
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+            'clave_presupuestal' => 'SHARED-SALARY-001',
+            'sueldo_mensual' => '18500.00',
+        ]);
+    }
+
     public function test_import_rejects_a_diagonal_reused_between_personnel_catalogs(): void
     {
         Storage::fake('local');

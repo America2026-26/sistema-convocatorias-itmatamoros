@@ -239,7 +239,7 @@ class CatalogoExcelImporter
         $rows = $this->readRows($file, $input, [
             'clave_presupuestal' => 'clave_presupuestal',
             'sueldo_mensual' => 'sueldo_mensual',
-        ]);
+        ], [], true);
 
         return array_map(function (array $row, int $index) use ($input): array {
             $salary = str_replace([',', '$', ' '], '', trim((string) ($row['sueldo_mensual'] ?? '')));

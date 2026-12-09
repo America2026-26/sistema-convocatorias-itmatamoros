@@ -268,6 +268,17 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
         });
     };
 
+    form.querySelectorAll('[data-alternative-checkbox]').forEach((checkbox) => {
+        checkbox.addEventListener('change', () => {
+            const alternativeNumber = checkbox.getAttribute('data-alternative-checkbox');
+            const alternativeInput = form.querySelector(`[data-alternative-value="${alternativeNumber}"]`);
+
+            if (alternativeInput instanceof HTMLTextAreaElement) {
+                alternativeInput.required = checkbox.checked;
+            }
+        });
+    });
+
     const catalogLookupKeys = new WeakMap();
     const loadCatalogValues = async (input, lookupType = 'key', confirmEmployeeData = true) => {
         const searchValue = input.value.trim();

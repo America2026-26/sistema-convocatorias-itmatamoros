@@ -502,7 +502,7 @@
                 <div class="relative">
                     <input id="detalles_clave_presupuestal_no_docente" name="detalles[clave_presupuestal]"
                         value="{{ old('detalles.clave_presupuestal', $details['clave_presupuestal'] ?? '') }}"
-                        required maxlength="100" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false"
+                        maxlength="100" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false"
                         aria-controls="plaza-suggestions-no-docente-abierta" autocomplete="off" data-plaza-catalog-key data-plaza-suggestions class="{{ $controlClasses }}">
                     <div id="plaza-suggestions-no-docente-abierta" data-plaza-suggestions-panel role="listbox"
                         aria-label="Sugerencias de plazas disponibles"
@@ -604,7 +604,7 @@
                 <div class="relative">
                     <input id="detalles_clave_presupuestal_no_docente_cerrada" name="detalles[clave_presupuestal]"
                         value="{{ old('detalles.clave_presupuestal', $details['clave_presupuestal'] ?? '') }}"
-                        required maxlength="100" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false"
+                        maxlength="100" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false"
                         aria-controls="plaza-suggestions-no-docente-cerrada" autocomplete="off" data-plaza-catalog-key data-plaza-suggestions class="{{ $controlClasses }}">
                     <div id="plaza-suggestions-no-docente-cerrada" data-plaza-suggestions-panel role="listbox"
                         aria-label="Sugerencias de plazas disponibles"

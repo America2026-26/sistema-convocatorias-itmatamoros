@@ -908,6 +908,30 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertDontSee('Fecha de evaluación')
             ->assertDontSee('Hora de evaluación')
             ->assertDontSee('Lugar de evaluación');
+    }
+
+    public function test_non_teaching_forms_allow_diagonal_lookup_without_a_browser_required_budget_key(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        foreach ([
+            'Abierta' => 'detalles_clave_presupuestal_no_docente',
+            'Cerrada' => 'detalles_clave_presupuestal_no_docente_cerrada',
+        ] as $tipoConcurso => $inputId) {
+            $response = $this->actingAs($admin)
+                ->get(route('admin.convocatorias.create', [
+                    'tipo_personal' => 'No docente',
+                    'tipo_concurso' => $tipoConcurso,
+                ]))
+                ->assertOk();
+            preg_match(
+                '/<input\b[^>]*id="'.preg_quote($inputId, '/').'"[^>]*>/',
+                (string) $response->getContent(),
+                $input,
+            );
+            $this->assertCount(1, $input);
+            $this->assertStringNotContainsString('required', $input[0]);
+        }
 
         foreach (['Abierta', 'Cerrada'] as $tipoConcurso) {
             $response = $this->actingAs($admin)
