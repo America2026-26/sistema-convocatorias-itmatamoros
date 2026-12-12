@@ -11,9 +11,12 @@ class ConvocatoriaPlantilla extends Model
 
     public const TYPE_CLOSED = 'Cerrada';
 
+    public const TYPE_NON_TEACHING = 'No docente';
+
     public const TYPES = [
         self::TYPE_OPEN,
         self::TYPE_CLOSED,
+        self::TYPE_NON_TEACHING,
     ];
 
     public const ORIGIN_SYSTEM = 'sistema';

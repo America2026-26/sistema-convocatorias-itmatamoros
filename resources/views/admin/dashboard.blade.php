@@ -116,7 +116,7 @@
                 <a href="{{ route('admin.convocatoria-plantillas.index') }}" class="group rounded-xl border border-gray-200 p-5 transition hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-sm">
                     <span class="inline-flex rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-900">Documentos</span>
                     <h3 class="mt-3 font-bold text-gray-950 group-hover:text-blue-900">Plantillas de convocatorias</h3>
-                    <p class="mt-1 text-sm leading-6 text-gray-600">Publicar y consultar el historial de plantillas abiertas y cerradas.</p>
+                    <p class="mt-1 text-sm leading-6 text-gray-600">Publicar y consultar plantillas abiertas, cerradas y no docentes.</p>
                 </a>
             </div>
         </section>

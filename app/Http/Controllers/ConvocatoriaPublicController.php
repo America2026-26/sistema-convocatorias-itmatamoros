@@ -16,11 +16,7 @@ class ConvocatoriaPublicController extends Controller
         ConvocatoriaDocxPdfGenerator $docxPdfGenerator,
     ): View {
         abort_if($convocatoria->estatus === 'Borrador', 404);
-        abort_unless(
-            $convocatoria->tipo_concurso === 'Abierta'
-                || $docxPdfGenerator->hasUploadedTemplate($convocatoria->tipo_concurso),
-            404,
-        );
+        abort_unless($docxPdfGenerator->hasTemplateAvailable($convocatoria), 404);
 
         $postulacionExistente = $request->user()?->role === 'usuario'
             ? $convocatoria->postulaciones()
@@ -41,11 +37,7 @@ class ConvocatoriaPublicController extends Controller
                 && in_array($convocatoria->tipo_concurso, ['Abierta', 'Cerrada'], true),
             404,
         );
-        abort_unless(
-            $convocatoria->tipo_concurso === 'Abierta'
-                || $docxPdfGenerator->hasUploadedTemplate($convocatoria->tipo_concurso),
-            404,
-        );
+        abort_unless($docxPdfGenerator->hasTemplateAvailable($convocatoria), 404);
 
         return response()->download(
             $docxPdfGenerator->generatePdf($convocatoria),
@@ -63,11 +55,7 @@ class ConvocatoriaPublicController extends Controller
         ConvocatoriaDocxPdfGenerator $docxPdfGenerator,
     ): BinaryFileResponse {
         abort_if($convocatoria->estatus === 'Borrador', 404);
-        abort_unless(
-            $convocatoria->tipo_concurso === 'Abierta'
-                || $docxPdfGenerator->hasUploadedTemplate($convocatoria->tipo_concurso),
-            404,
-        );
+        abort_unless($docxPdfGenerator->hasTemplateAvailable($convocatoria), 404);
 
         $response = response()->file(
             $docxPdfGenerator->generatePdf($convocatoria),

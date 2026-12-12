@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use DOMDocument;
 use DOMElement;
 use DOMXPath;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpWord\Settings as WordSettings;
@@ -19,11 +20,16 @@ class ConvocatoriaDocxPdfGenerator
 {
     private const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
+    private const PDF_CACHE_VERSION = 1;
+
+    private const PDF_CACHE_TTL_DAYS = 30;
+
     public function __construct(private LibreOfficeDocxPdfConverter $pdfConverter) {}
 
     public function createFilledDocx(Convocatoria $convocatoria): string
     {
-        $templatePath = $this->activeTemplatePath($convocatoria->tipo_concurso);
+        $templateType = $this->templateTypeFor($convocatoria);
+        $templatePath = $this->activeTemplatePath($templateType);
         $temporaryDocxPath = tempnam(storage_path('app'), 'convocatoria-docx-');
 
         if ($temporaryDocxPath === false) {
@@ -55,9 +61,9 @@ class ConvocatoriaDocxPdfGenerator
 
                     $zipIsOpen = false;
                     $this->fillTaggedTemplate($temporaryDocxPath, $convocatoria);
-                } elseif ($convocatoria->tipo_concurso === ConvocatoriaPlantilla::TYPE_CLOSED) {
+                } elseif ($templateType !== ConvocatoriaPlantilla::TYPE_OPEN) {
                     throw new RuntimeException(
-                        'La plantilla DOCX cerrada debe incluir marcadores como ${clave_presupuestal} y ${fecha_inicio}.',
+                        'La plantilla DOCX '.$templateType.' debe incluir marcadores como ${clave_presupuestal} y ${fecha_inicio}.',
                     );
                 } else {
                     $document = new DOMDocument;
@@ -100,13 +106,49 @@ class ConvocatoriaDocxPdfGenerator
 
     public function generatePdf(Convocatoria $convocatoria): string
     {
-        return $this->pdfConverter->convert($this->createFilledDocx($convocatoria));
+        $cache = Cache::store('file');
+        $cacheKey = $this->pdfCacheKey($convocatoria);
+        $cachedPdf = $cache->get($cacheKey);
+
+        if (is_string($cachedPdf) && str_starts_with($cachedPdf, '%PDF-')) {
+            return $this->temporaryPdf($cachedPdf);
+        }
+
+        if ($cachedPdf !== null) {
+            $cache->forget($cacheKey);
+            Log::warning('Se descartó un PDF inválido de la caché de convocatorias.', [
+                'convocatoria_id' => $convocatoria->id,
+            ]);
+        }
+
+        $generatedPdfPath = $this->pdfConverter->convert($this->createFilledDocx($convocatoria));
+        $pdfContents = file_get_contents($generatedPdfPath);
+
+        if (! is_string($pdfContents) || ! str_starts_with($pdfContents, '%PDF-')) {
+            $this->deleteTemporaryFile($generatedPdfPath);
+
+            throw new RuntimeException('No fue posible leer el PDF generado para almacenarlo en caché.');
+        }
+
+        if (! $cache->put($cacheKey, $pdfContents, now()->addDays(self::PDF_CACHE_TTL_DAYS))) {
+            Log::warning('No se pudo guardar el PDF de una convocatoria en la caché.', [
+                'convocatoria_id' => $convocatoria->id,
+            ]);
+        }
+
+        return $generatedPdfPath;
     }
 
-    public function hasUploadedTemplate(string $tipoConcurso): bool
+    public function hasTemplateAvailable(Convocatoria $convocatoria): bool
     {
+        $templateType = $this->templateTypeFor($convocatoria);
+
+        if ($templateType === ConvocatoriaPlantilla::TYPE_OPEN) {
+            return true;
+        }
+
         return ConvocatoriaPlantilla::query()
-            ->where('tipo_concurso', $tipoConcurso)
+            ->where('tipo_concurso', $templateType)
             ->where('es_actual', true)
             ->first()
             ?->isUploadedDocx() ?? false;
@@ -311,7 +353,8 @@ class ConvocatoriaDocxPdfGenerator
             $details['fecha_fin_vigencia']
                 ?? ($convocatoria->tipo_concurso === ConvocatoriaPlantilla::TYPE_CLOSED
                     ? $closingDate
-                    : ($details['fecha_limite_dictamenes'] ?? $issueDate->copy()->addDays(60))),
+                    : ($details['fecha_limite_dictamenes']
+                        ?? $issueDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1))),
         );
         $receptionText = isset($details['lugar_recepcion']) || isset($details['horario_recepcion'])
             ? $this->detail(
@@ -380,7 +423,7 @@ class ConvocatoriaDocxPdfGenerator
         );
         $deadline = $details['fecha_limite_dictamenes']
             ?? $details['fecha_fin_vigencia']
-            ?? $issueDate->copy()->addDays(60);
+            ?? $issueDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1);
         $validityEnd = $details['fecha_fin_vigencia']
             ?? ($isClosed ? $convocatoria->fecha_fin : $deadline);
         $validityStart = $isClosed
@@ -390,7 +433,8 @@ class ConvocatoriaDocxPdfGenerator
             $details['fecha_fin_vigencia']
                 ?? ($isClosed
                     ? $convocatoria->fecha_fin
-                    : ($details['fecha_limite_dictamenes'] ?? $issueDate->copy()->addDays(60))),
+                    : ($details['fecha_limite_dictamenes']
+                        ?? $issueDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1))),
         );
         $validityPeriod = 'Del '.$this->formatSpanishDate($validityStart)
             .' al '.$this->formatSpanishDate($validityEnd);
@@ -418,6 +462,10 @@ class ConvocatoriaDocxPdfGenerator
             ? $hoursMatches[1]
             : $hours;
         $formattedTeachingHours = $this->formatJornada($hours);
+        $monthlyAllowance = $details['despensa_mensual'] ?? null;
+        $formatOptionalDate = fn (string $field): string => ! empty($details[$field])
+            ? $this->formatSpanishDate($details[$field])
+            : '';
 
         return [
             'lugar_emision' => $this->detail($details, 'lugar_emision', 'Lugar por definir'),
@@ -448,6 +496,7 @@ class ConvocatoriaDocxPdfGenerator
             'ur' => $this->detail($details, 'ur', 'No especificada'),
             'diagonal' => $this->detail($details, 'diagonal', 'No especificada'),
             'descripcion_plaza' => $this->detail($details, 'descripcion_plaza', 'No especificada'),
+            'grupo_puesto' => $this->detail($details, 'grupo_puesto', ''),
             'categoria_nivel' => $this->detail(
                 $details,
                 'categoria_nivel',
@@ -474,12 +523,23 @@ class ConvocatoriaDocxPdfGenerator
             ),
             'salario' => '$'.$salary,
             'salario_mensual' => '$'.$salary,
+            'despensa_mensual' => $monthlyAllowance === null || $monthlyAllowance === ''
+                ? ''
+                : '$'.number_format((float) $monthlyAllowance, 2, '.', ','),
             'horas' => $hoursValue,
             'jornada' => $this->detail($details, 'jornada', $formattedTeachingHours),
             'hora_inicio_m' => $this->detail($details, 'hora_inicio_m', '12:00'),
-            'hora_fin_m' => $this->detail($details, 'hora_fin_m', '14:00'),
-            'hora_inicio_v' => $this->detail($details, 'hora_inicio_v', '16:00'),
+            'hora_fin_m' => $this->detail($details, 'hora_fin_m', $isTeaching ? '14:00' : '13:00'),
+            'hora_inicio_v' => $this->detail($details, 'hora_inicio_v', $isTeaching ? '16:00' : '17:00'),
             'hora_fin_v' => $this->detail($details, 'hora_fin_v', '19:00'),
+            'dia_desierto' => $formatOptionalDate('dia_desierto'),
+            'fecha_inicio_dit' => $formatOptionalDate('fecha_inicio_dit'),
+            'fecha_fin_dit' => $formatOptionalDate('fecha_fin_dit'),
+            'fecha_resultados_pre' => $formatOptionalDate('fecha_resultados_pre'),
+            'fecha_inconformidad' => $formatOptionalDate('fecha_inconformidad'),
+            'hora_inicio_in' => $this->detail($details, 'hora_inicio_in', '12:00'),
+            'hora_fin_in' => $this->detail($details, 'hora_fin_in', '13:00'),
+            'fecha_dictamen_def' => $formatOptionalDate('fecha_dictamen_def'),
             'area_conocimiento' => $this->detail($details, 'area_conocimiento', ''),
             'area_materia' => $this->detail($details, 'area_materia', ''),
             'asignaturas' => implode(', ', array_filter((array) ($details['asignaturas'] ?? []), 'is_string')),
@@ -837,10 +897,17 @@ class ConvocatoriaDocxPdfGenerator
             : ($allowBlankWhenNotSelected ? '' : 'No aplica.');
     }
 
-    private function activeTemplatePath(string $tipoConcurso): string
+    private function templateTypeFor(Convocatoria $convocatoria): string
+    {
+        return $convocatoria->tipo_personal === 'No docente'
+            ? ConvocatoriaPlantilla::TYPE_NON_TEACHING
+            : $convocatoria->tipo_concurso;
+    }
+
+    private function activeTemplatePath(string $templateType): string
     {
         $template = ConvocatoriaPlantilla::query()
-            ->where('tipo_concurso', $tipoConcurso)
+            ->where('tipo_concurso', $templateType)
             ->where('es_actual', true)
             ->first();
 
@@ -850,15 +917,19 @@ class ConvocatoriaDocxPdfGenerator
 
             if ($path === null || ! $disk->exists($path)) {
                 throw new RuntimeException(
-                    "La plantilla DOCX {$tipoConcurso} activa no está disponible en el almacenamiento.",
+                    "La plantilla DOCX {$templateType} activa no está disponible en el almacenamiento.",
                 );
             }
 
             return $disk->path($path);
         }
 
-        if ($tipoConcurso === ConvocatoriaPlantilla::TYPE_CLOSED) {
+        if ($templateType === ConvocatoriaPlantilla::TYPE_CLOSED) {
             throw new RuntimeException('No hay una plantilla DOCX cerrada activa.');
+        }
+
+        if ($templateType === ConvocatoriaPlantilla::TYPE_NON_TEACHING) {
+            throw new RuntimeException('No hay una plantilla DOCX no docente activa.');
         }
 
         $defaultPath = resource_path('convocatorias/Convocatoria_Abierta_2026.docx');
@@ -867,6 +938,41 @@ class ConvocatoriaDocxPdfGenerator
         }
 
         return $defaultPath;
+    }
+
+    private function pdfCacheKey(Convocatoria $convocatoria): string
+    {
+        $templateType = $this->templateTypeFor($convocatoria);
+        $templatePath = $this->activeTemplatePath($templateType);
+        $templateHash = hash_file('sha256', $templatePath);
+
+        if (! is_string($templateHash)) {
+            throw new RuntimeException('No fue posible verificar la plantilla DOCX de la convocatoria.');
+        }
+
+        return 'convocatoria-pdf:'.hash('sha256', serialize([
+            self::PDF_CACHE_VERSION,
+            $templateType,
+            $templateHash,
+            $convocatoria->getAttributes(),
+        ]));
+    }
+
+    private function temporaryPdf(string $contents): string
+    {
+        $temporaryPdfPath = tempnam(storage_path('app'), 'convocatoria-pdf-');
+
+        if ($temporaryPdfPath === false) {
+            throw new RuntimeException('No fue posible preparar el PDF temporal de la convocatoria.');
+        }
+
+        if (file_put_contents($temporaryPdfPath, $contents) !== strlen($contents)) {
+            $this->deleteTemporaryFile($temporaryPdfPath);
+
+            throw new RuntimeException('No fue posible copiar el PDF de la caché para enviarlo.');
+        }
+
+        return $temporaryPdfPath;
     }
 
     private function deleteTemporaryFile(string|false $path): void

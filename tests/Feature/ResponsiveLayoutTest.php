@@ -21,6 +21,7 @@ class ResponsiveLayoutTest extends TestCase
             $response->assertOk()
                 ->assertDontSee('data-navbar-toggle', false)
                 ->assertDontSee('data-navbar-menu', false)
+                ->assertDontSee('desktop-sidebar-navigation', false)
                 ->assertDontSee('data-public-convocatorias-link', false)
                 ->assertSee('aria-label="Enlaces del sitio"', false);
         }
@@ -42,11 +43,31 @@ class ResponsiveLayoutTest extends TestCase
 
         $response->assertOk()
             ->assertSee('data-navbar-toggle', false)
+            ->assertSee('id="desktop-sidebar-navigation"', false)
             ->assertSee('id="mobile-navigation"', false)
+            ->assertSee('data-navbar-close', false)
+            ->assertSee('data-sidebar-backdrop', false)
+            ->assertSee('xl:ml-72', false)
+            ->assertSee('aria-current="page"', false)
             ->assertSee(route('dashboard'))
             ->assertDontSee('data-public-convocatorias-link', false)
             ->assertSee('data-notifications-toggle', false)
             ->assertSee('aria-label="Enlaces del sitio"', false);
+    }
+
+    public function test_administrative_roles_share_the_management_sidebar(): void
+    {
+        foreach ([User::ROLE_ADMIN, User::ROLE_HR] as $role) {
+            $response = $this->actingAs(User::factory()->create(['role' => $role]))
+                ->get(route('admin.dashboard'));
+
+            $response->assertOk()
+                ->assertSee('id="desktop-sidebar-navigation"', false)
+                ->assertSee(route('admin.convocatorias.index'))
+                ->assertSee(route('admin.users.index'))
+                ->assertSee(route('admin.postulaciones.index'))
+                ->assertSee(route('admin.audit-logs.index'));
+        }
     }
 
     public function test_applicant_sees_convocatorias_link_in_desktop_and_mobile_navigation(): void

@@ -17,7 +17,7 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
         }
 
         message.textContent = text;
-        message.hidden = false;
+        message.hidden = text === '';
         message.classList.toggle('text-red-700', isError);
         message.classList.toggle('text-emerald-700', !isError);
     };
@@ -120,6 +120,7 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             alternativa1: 'alternativa1',
             alternativa2: 'alternativa2',
             salario: 'salario',
+            despensa_mensual: 'despensa_mensual',
         };
 
         Object.entries(fieldNames).forEach(([catalogField, detailField]) => {
@@ -226,6 +227,7 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             'alternativa1',
             'alternativa2',
             'salario',
+            'despensa_mensual',
         ].forEach((field) => {
             fieldset.querySelectorAll(`[name="detalles[${field}]"]`).forEach((target) => {
                 if (
@@ -280,6 +282,39 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
     });
 
     const catalogLookupKeys = new WeakMap();
+    const clearCatalogSelectionData = (input) => {
+        const fieldset = input.closest('fieldset[data-convocatoria-details]');
+
+        if (!fieldset) {
+            return;
+        }
+
+        const otherSelector = fieldset.querySelector(
+            input.hasAttribute('data-plaza-catalog-key')
+                ? '[data-plaza-catalog-diagonal]'
+                : '[data-plaza-catalog-key]',
+        );
+
+        if (otherSelector instanceof HTMLInputElement) {
+            otherSelector.value = '';
+            catalogLookupKeys.delete(otherSelector);
+        }
+
+        catalogLookupKeys.delete(input);
+        clearCatalogData(fieldset);
+        showLookupMessage(
+            input.value.trim() === ''
+                ? 'Se eliminó la selección de plaza y se limpiaron sus datos asociados.'
+                : '',
+        );
+    };
+
+    form.querySelectorAll('[data-plaza-catalog-key], [data-plaza-catalog-diagonal]').forEach((input) => {
+        if (input instanceof HTMLInputElement) {
+            input.addEventListener('input', () => clearCatalogSelectionData(input));
+        }
+    });
+
     const loadCatalogValues = async (input, lookupType = 'key', confirmEmployeeData = true) => {
         const searchValue = input.value.trim();
         const fieldset = input.closest('fieldset[data-convocatoria-details]');
@@ -370,18 +405,7 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
 
     form.querySelectorAll('[data-plaza-catalog-key]').forEach((input) => {
         input.addEventListener('change', () => {
-            const fieldset = input.closest('fieldset[data-convocatoria-details]');
-            const otherSelector = fieldset?.querySelector(
-                input.hasAttribute('data-plaza-catalog-key')
-                    ? '[data-plaza-catalog-diagonal]'
-                    : '[data-plaza-catalog-key]',
-            );
-
-            if (otherSelector instanceof HTMLInputElement && otherSelector.value.trim() !== '') {
-                otherSelector.value = '';
-                catalogLookupKeys.delete(otherSelector);
-            }
-
+            clearCatalogSelectionData(input);
             loadCatalogValues(input);
         });
         if (
@@ -395,24 +419,28 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
 
     form.querySelectorAll('[data-plaza-catalog-diagonal]').forEach((input) => {
         input.addEventListener('change', () => {
-            const fieldset = input.closest('fieldset[data-convocatoria-details]');
-            const otherSelector = fieldset?.querySelector(
-                input.hasAttribute('data-plaza-catalog-diagonal')
-                    ? '[data-plaza-catalog-key]'
-                    : '[data-plaza-catalog-diagonal]',
-            );
-
-            if (otherSelector instanceof HTMLInputElement && otherSelector.value.trim() !== '') {
-                otherSelector.value = '';
-                catalogLookupKeys.delete(otherSelector);
-            }
-
+            clearCatalogSelectionData(input);
             loadCatalogValues(input, 'diagonal');
         });
 
         if (input.value.trim() && !form.hasAttribute('data-preserve-catalog-values')) {
             loadCatalogValues(input, 'diagonal', false);
         }
+    });
+
+    form.addEventListener('reset', () => {
+        window.setTimeout(() => {
+            form.querySelectorAll('[data-plaza-catalog-key], [data-plaza-catalog-diagonal]').forEach((input) => {
+                catalogLookupKeys.delete(input);
+            });
+            form.querySelectorAll('[data-plaza-suggestions-panel]').forEach((panel) => {
+                panel.hidden = true;
+            });
+            form.querySelectorAll('[aria-expanded]').forEach((input) => {
+                input.setAttribute('aria-expanded', 'false');
+            });
+            showLookupMessage('');
+        }, 0);
     });
 
     const assignmentFields = form.querySelectorAll('[data-plaza-assignment]');
@@ -620,6 +648,14 @@ document.querySelectorAll('[data-convocatoria-form]').forEach((form) => {
             });
             suggestionInput.addEventListener('blur', closeSuggestionsWhenFocusLeaves);
             suggestionPanel.addEventListener('focusout', closeSuggestionsWhenFocusLeaves);
+            form.addEventListener('reset', () => {
+                window.setTimeout(() => {
+                    window.clearTimeout(suggestionTimeout);
+                    activeSuggestionRequest?.abort();
+                    activeSuggestionRequest = null;
+                    closeSuggestions();
+                }, 0);
+            });
             suggestionPanel.addEventListener('keydown', (event) => {
                 const buttons = suggestionButtons();
                 const activeIndex = buttons.indexOf(document.activeElement);
@@ -650,27 +686,70 @@ const mobileMenu = document.querySelector('[data-navbar-menu]');
 if (menuToggle && mobileMenu) {
     const menuIcon = menuToggle.querySelector('[data-menu-icon]');
     const closeIcon = menuToggle.querySelector('[data-close-icon]');
+    const menuCloseButton = mobileMenu.querySelector('[data-navbar-close]');
+    const desktopMenu = document.querySelector('#desktop-sidebar-navigation');
+    const sidebarBackdrop = document.querySelector('[data-sidebar-backdrop]');
+    const appWorkspace = document.querySelector('.app-workspace');
+    const desktopSidebarQuery = window.matchMedia('(min-width: 1280px)');
 
     const setMenuOpen = (isOpen) => {
-        menuToggle.setAttribute('aria-expanded', String(isOpen));
+        const isDesktop = desktopSidebarQuery.matches;
+        const isDrawerOpen = isOpen && !isDesktop;
+
+        menuToggle.setAttribute('aria-expanded', String(isDrawerOpen));
         menuToggle.setAttribute(
             'aria-label',
-            isOpen ? 'Cerrar menú de navegación' : 'Abrir menú de navegación',
+            isDrawerOpen ? 'Cerrar menú de navegación' : 'Abrir menú de navegación',
         );
-        mobileMenu.classList.toggle('hidden', !isOpen);
-        menuIcon?.classList.toggle('hidden', isOpen);
-        closeIcon?.classList.toggle('hidden', !isOpen);
+
+        if (isDrawerOpen) {
+            mobileMenu.classList.remove('hidden');
+            window.requestAnimationFrame(() => {
+                if (menuToggle.getAttribute('aria-expanded') === 'true') {
+                    mobileMenu.classList.remove('-translate-x-full');
+                }
+            });
+        } else {
+            mobileMenu.classList.add('-translate-x-full');
+            window.setTimeout(() => {
+                if (menuToggle.getAttribute('aria-expanded') !== 'true') {
+                    mobileMenu.classList.add('hidden');
+                }
+            }, 300);
+        }
+
+        mobileMenu.setAttribute('aria-hidden', String(!isDrawerOpen));
+        mobileMenu.inert = !isDrawerOpen;
+        sidebarBackdrop?.classList.toggle('hidden', !isDrawerOpen);
+        document.body.classList.toggle('overflow-hidden', isDrawerOpen);
+        if (appWorkspace) {
+            appWorkspace.inert = isDrawerOpen;
+        }
+
+        if (desktopMenu) {
+            desktopMenu.setAttribute('aria-hidden', String(!isDesktop));
+            desktopMenu.inert = !isDesktop;
+        }
+
+        menuIcon?.classList.toggle('hidden', isDrawerOpen);
+        closeIcon?.classList.toggle('hidden', !isDrawerOpen);
     };
 
     menuToggle.addEventListener('click', () => {
         setMenuOpen(menuToggle.getAttribute('aria-expanded') !== 'true');
     });
 
+    menuCloseButton?.addEventListener('click', () => setMenuOpen(false));
+
     mobileMenu.addEventListener('click', (event) => {
-        if (event.target instanceof HTMLAnchorElement) {
+        if (event.target instanceof Element && event.target.closest('a')) {
             setMenuOpen(false);
         }
     });
+
+    sidebarBackdrop?.addEventListener('click', () => setMenuOpen(false));
+    desktopSidebarQuery.addEventListener('change', () => setMenuOpen(false));
+    setMenuOpen(false);
 
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && menuToggle.getAttribute('aria-expanded') === 'true') {
@@ -904,6 +983,8 @@ if (convocatoriaForm) {
     const closingGuidance = convocatoriaForm.querySelector('[data-convocatoria-closing-guidance]');
     const generalDeadlineLabel = convocatoriaForm.querySelector('[data-global-deadline-label]');
     const generalDeadlineWarning = convocatoriaForm.querySelector('[data-global-deadline-warning]');
+    const publicationValidityDays = Number(convocatoriaForm.dataset.publicationValidityDays ?? '60');
+    const nonTeachingScheduleFields = convocatoriaForm.querySelectorAll('[data-non-teaching-schedule-offset]');
     const isAutoClose = convocatoriaForm.hasAttribute('data-auto-close-end');
     const isPublicationDrivenCreation = convocatoriaForm.hasAttribute('data-publication-driven-creation');
     const isEditableAutomaticClosingDate = convocatoriaForm.hasAttribute('data-editable-auto-close-end');
@@ -1069,14 +1150,14 @@ if (convocatoriaForm) {
     const updateAutomaticClosingDateSummary = () => {
         const publicationDateField = convocatoriaForm.querySelector('[name="fecha_publicacion"]');
         const closingDateSummary = convocatoriaForm.querySelector('[data-automatic-closing-date]');
+        const receptionStart = startDateInput?.value || publicationDateField?.value;
 
         if (
-            publicationDateField instanceof HTMLInputElement
-            && publicationDateField.value
+            receptionStart
             && endDateInput?.value
             && closingDateSummary
         ) {
-            closingDateSummary.textContent = `${formatDate(publicationDateField.value)} al ${formatDate(endDateInput.value)}`;
+            closingDateSummary.textContent = `${formatDate(receptionStart)} al ${formatDate(endDateInput.value)}`;
         }
     };
 
@@ -1111,12 +1192,10 @@ if (convocatoriaForm) {
         }
 
         const publicationDate = convocatoriaForm.dataset.publicationDate || startDate;
-        const generalDeadline = personnelType === 'Docente'
-            ? addCalendarDays(publicationDate, 60)
-            : addWeekdays(publicationDate, 60);
+        const generalDeadline = addCalendarDays(publicationDate, publicationValidityDays - 1);
 
         if (generalDeadlineLabel) {
-            const period = personnelType === 'Docente' ? '60 días naturales' : '60 días hábiles';
+            const period = `${publicationValidityDays} días naturales`;
             generalDeadlineLabel.textContent = `Límite general para todo el proceso: ${formatDate(generalDeadline)} (${period} desde la publicación).`;
         }
 
@@ -1124,6 +1203,41 @@ if (convocatoriaForm) {
             generalDeadlineWarning.hidden = !endDateInput.value || endDateInput.value <= generalDeadline;
         }
     };
+
+    const updateNonTeachingScheduleDates = () => {
+        if (!(endDateInput instanceof HTMLInputElement) || !endDateInput.value) {
+            return;
+        }
+
+        nonTeachingScheduleFields.forEach((field) => {
+            if (!(field instanceof HTMLInputElement)) {
+                return;
+            }
+
+            const offset = Number(field.dataset.nonTeachingScheduleOffset);
+            const generatedDate = addCalendarDays(endDateInput.value, offset);
+
+            if (!field.dataset.scheduleEdited && field.value === field.dataset.generatedDate) {
+                field.value = generatedDate;
+            }
+
+            field.dataset.generatedDate = generatedDate;
+        });
+    };
+
+    nonTeachingScheduleFields.forEach((field) => {
+        if (!(field instanceof HTMLInputElement)) {
+            return;
+        }
+
+        field.dataset.generatedDate = field.dataset.nonTeachingScheduleInitial || field.value;
+        if (field.value !== field.dataset.generatedDate) {
+            field.dataset.scheduleEdited = 'true';
+        }
+        field.addEventListener('input', () => {
+            field.dataset.scheduleEdited = 'true';
+        });
+    });
 
     if (isPublicationDrivenCreation) {
         const publicationDateField = convocatoriaForm.querySelector('[name="fecha_publicacion"]');
@@ -1140,7 +1254,7 @@ if (convocatoriaForm) {
             }
 
             const closingDate = addWeekdays(publicationDateField.value, 10);
-            const reviewDeadline = addCalendarDays(publicationDateField.value, 60);
+            const reviewDeadline = addCalendarDays(publicationDateField.value, publicationValidityDays - 1);
             if (!isEditableAutomaticClosingDate || !endDateWasEdited) {
                 endDateInput.value = closingDate;
             }
@@ -1153,6 +1267,7 @@ if (convocatoriaForm) {
                 reviewDeadlineSummary.textContent = formatDate(reviewDeadline);
             }
 
+            updateNonTeachingScheduleDates();
             updateClosingDateRules();
         };
 
@@ -1173,6 +1288,7 @@ if (convocatoriaForm) {
         endDateInput.addEventListener('change', () => {
             endDateWasEdited = true;
             updateAutomaticClosingDateSummary();
+            updateNonTeachingScheduleDates();
             updateClosingDateRules();
         });
 
@@ -1182,12 +1298,15 @@ if (convocatoriaForm) {
             }
 
             updateClosingDateRules();
+            updateAutomaticClosingDateSummary();
         });
     }
 
     if (isAutoClose && startDateInput?.value && endDateInput && !endDateWasEdited) {
         endDateInput.value = addWeekdays(startDateInput.value, 10);
     }
+
+    updateAutomaticClosingDateSummary();
 
     const updateConvocatoriaDetails = () => {
         const tipoPersonal = convocatoriaForm.querySelector('[name="tipo_personal"]')?.value;
@@ -1222,6 +1341,50 @@ if (convocatoriaForm) {
     if (!isEditingConvocatoria) {
         updateConvocatoriaNumberSuggestion();
     }
+
+    convocatoriaForm.addEventListener('reset', () => {
+        window.setTimeout(() => {
+            activeNumberSuggestionRequest?.abort();
+            suggestedConvocatoriaNumber = convocatoriaForm.dataset.numberInitialSuggestion || initialConvocatoriaNumber;
+            numberWasEdited = initialConvocatoriaNumber.trim().toUpperCase()
+                !== suggestedConvocatoriaNumber.trim().toUpperCase();
+            endDateWasEdited = Boolean(endDateInput?.value) && !isPublicationDrivenCreation;
+
+            const publicationDateField = convocatoriaForm.querySelector('[name="fecha_publicacion"]');
+            if (
+                isPublicationDrivenCreation
+                && isEditableAutomaticClosingDate
+                && publicationDateField instanceof HTMLInputElement
+                && endDateInput instanceof HTMLInputElement
+            ) {
+                endDateWasEdited = Boolean(endDateInput.value)
+                    && endDateInput.value !== addWeekdays(publicationDateField.value, 10);
+            }
+
+            nonTeachingScheduleFields.forEach((field) => {
+                if (field instanceof HTMLInputElement) {
+                    delete field.dataset.scheduleEdited;
+                    field.dataset.generatedDate = field.dataset.nonTeachingScheduleInitial || field.value;
+                }
+            });
+
+            convocatoriaForm.querySelectorAll('[data-alternative-checkbox]').forEach((checkbox) => {
+                checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            typeControls.forEach((control) => {
+                control.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            publicationDateField?.dispatchEvent(new Event('change', { bubbles: true }));
+            startDateInput?.dispatchEvent(new Event('change', { bubbles: true }));
+
+            if (!isEditingConvocatoria) {
+                updateNonTeachingScheduleDates();
+            }
+
+            updateAutomaticClosingDateSummary();
+            updateClosingDateRules();
+        }, 0);
+    });
 }
 
 const deleteModal = document.querySelector('[data-delete-modal]');
@@ -1684,193 +1847,222 @@ if (photoModal) {
     }
 }
 
-document.querySelectorAll('[data-pdf-viewer]').forEach((pdfViewer) => {
-    const pdfFrame = pdfViewer.querySelector('[data-pdf-frame]');
-    const previewPanel = pdfViewer.querySelector('[data-pdf-preview]');
-    const placeholder = pdfViewer.querySelector('[data-pdf-placeholder]');
-    const pdfTitle = pdfViewer.querySelector('[data-pdf-current-title]');
-    const openPdfLink = pdfViewer.querySelector('[data-pdf-open-new-tab]');
-    const pdfStatus = pdfViewer.querySelector('[data-pdf-viewer-status]');
-
-    const setPdfStatus = (message) => {
-        if (!(pdfStatus instanceof HTMLElement)) {
+const initializePdfViewers = (root = document) => {
+    root.querySelectorAll('[data-pdf-viewer]').forEach((pdfViewer) => {
+        if (pdfViewer.dataset.interactionsInitialized === 'true') {
             return;
         }
 
-        pdfStatus.textContent = message;
-        pdfStatus.classList.toggle('hidden', message === '');
-    };
+        pdfViewer.dataset.interactionsInitialized = 'true';
+        const pdfFrame = pdfViewer.querySelector('[data-pdf-frame]');
+        const previewPanel = pdfViewer.querySelector('[data-pdf-preview]');
+        const placeholder = pdfViewer.querySelector('[data-pdf-placeholder]');
+        const pdfTitle = pdfViewer.querySelector('[data-pdf-current-title]');
+        const openPdfLink = pdfViewer.querySelector('[data-pdf-open-new-tab]');
+        const pdfStatus = pdfViewer.querySelector('[data-pdf-viewer-status]');
 
-    const setToggleButtonState = (button, isExpanded) => {
-        button.setAttribute('aria-expanded', String(isExpanded));
-        button.setAttribute(
-            'aria-label',
-            `${isExpanded ? 'Ocultar' : 'Mostrar'} PDF: ${button.dataset.pdfTitle ?? 'documento'}`,
-        );
-        button.classList.toggle('border-rose-300', isExpanded);
-        button.classList.toggle('bg-rose-50', isExpanded);
-        button.classList.toggle('text-rose-900', isExpanded);
-        button.classList.toggle('border-gray-200', !isExpanded);
-        button.classList.toggle('bg-white', !isExpanded);
-        button.classList.toggle('text-gray-700', !isExpanded);
-
-        const label = button.querySelector('[data-pdf-toggle-label]');
-        const chevron = button.querySelector('[data-pdf-toggle-chevron]');
-
-        if (label instanceof HTMLElement) {
-            label.textContent = isExpanded ? 'Ocultar' : 'Ver PDF';
-        }
-
-        chevron?.classList.toggle('rotate-180', isExpanded);
-    };
-
-    const hidePdf = () => {
-        if (pdfFrame instanceof HTMLIFrameElement) {
-            pdfFrame.removeAttribute('src');
-        }
-
-        previewPanel?.classList.add('hidden');
-        placeholder?.classList.remove('hidden');
-
-        pdfViewer.querySelectorAll('[data-pdf-viewer-toggle]').forEach((button) => {
-            if (button instanceof HTMLButtonElement) {
-                setToggleButtonState(button, false);
-            }
-        });
-
-        if (openPdfLink instanceof HTMLAnchorElement) {
-            openPdfLink.href = '#';
-        }
-
-        if (pdfTitle instanceof HTMLElement) {
-            pdfTitle.textContent = '';
-        }
-
-        setPdfStatus('');
-    };
-
-    pdfViewer.addEventListener('click', async (event) => {
-        if (!(event.target instanceof Element)) {
-            return;
-        }
-
-        const toggleButton = event.target.closest('[data-pdf-viewer-toggle]');
-
-        if (toggleButton instanceof HTMLButtonElement) {
-            const pdfUrl = toggleButton.dataset.pdfUrl;
-            const title = toggleButton.dataset.pdfTitle;
-            const controlledPanel = toggleButton.getAttribute('aria-controls');
-
-            if (
-                !(pdfFrame instanceof HTMLIFrameElement)
-                || !(previewPanel instanceof HTMLElement)
-                || !(placeholder instanceof HTMLElement)
-                || !(openPdfLink instanceof HTMLAnchorElement)
-                || !(pdfTitle instanceof HTMLElement)
-                || !pdfUrl
-                || !title
-                || controlledPanel !== previewPanel.id
-            ) {
-                setPdfStatus('No se pudo cargar el documento seleccionado.');
+        const setPdfStatus = (message) => {
+            if (!(pdfStatus instanceof HTMLElement)) {
                 return;
             }
 
-            if (toggleButton.getAttribute('aria-expanded') === 'true') {
+            pdfStatus.textContent = message;
+            pdfStatus.classList.toggle('hidden', message === '');
+        };
+
+        const setToggleButtonState = (button, isExpanded) => {
+            button.setAttribute('aria-expanded', String(isExpanded));
+            button.setAttribute(
+                'aria-label',
+                `${isExpanded ? 'Ocultar' : 'Mostrar'} PDF: ${button.dataset.pdfTitle ?? 'documento'}`,
+            );
+            button.classList.toggle('border-rose-300', isExpanded);
+            button.classList.toggle('bg-rose-50', isExpanded);
+            button.classList.toggle('text-rose-900', isExpanded);
+            button.classList.toggle('border-gray-200', !isExpanded);
+            button.classList.toggle('bg-white', !isExpanded);
+            button.classList.toggle('text-gray-700', !isExpanded);
+
+            const label = button.querySelector('[data-pdf-toggle-label]');
+            const chevron = button.querySelector('[data-pdf-toggle-chevron]');
+
+            if (label instanceof HTMLElement) {
+                label.textContent = isExpanded ? 'Ocultar' : 'Ver PDF';
+            }
+
+            chevron?.classList.toggle('rotate-180', isExpanded);
+        };
+
+        const hidePdf = () => {
+            if (pdfFrame instanceof HTMLIFrameElement) {
+                pdfFrame.removeAttribute('src');
+            }
+
+            previewPanel?.classList.add('hidden');
+            placeholder?.classList.remove('hidden');
+
+            pdfViewer.querySelectorAll('[data-pdf-viewer-toggle]').forEach((button) => {
+                if (button instanceof HTMLButtonElement) {
+                    setToggleButtonState(button, false);
+                }
+            });
+
+            if (openPdfLink instanceof HTMLAnchorElement) {
+                openPdfLink.href = '#';
+            }
+
+            if (pdfTitle instanceof HTMLElement) {
+                pdfTitle.textContent = '';
+            }
+
+            setPdfStatus('');
+        };
+
+        pdfViewer.addEventListener('click', async (event) => {
+            if (!(event.target instanceof Element)) {
+                return;
+            }
+
+            const toggleButton = event.target.closest('[data-pdf-viewer-toggle]');
+
+            if (toggleButton instanceof HTMLButtonElement) {
+                const pdfUrl = toggleButton.dataset.pdfUrl;
+                const title = toggleButton.dataset.pdfTitle;
+                const controlledPanel = toggleButton.getAttribute('aria-controls');
+
+                if (
+                    !(pdfFrame instanceof HTMLIFrameElement)
+                    || !(previewPanel instanceof HTMLElement)
+                    || !(placeholder instanceof HTMLElement)
+                    || !(openPdfLink instanceof HTMLAnchorElement)
+                    || !(pdfTitle instanceof HTMLElement)
+                    || !pdfUrl
+                    || !title
+                    || controlledPanel !== previewPanel.id
+                ) {
+                    setPdfStatus('No se pudo cargar el documento seleccionado.');
+                    return;
+                }
+
+                if (toggleButton.getAttribute('aria-expanded') === 'true') {
+                    hidePdf();
+
+                    return;
+                }
+
+                pdfFrame.src = pdfUrl;
+                pdfFrame.title = `PDF: ${title}`;
+                openPdfLink.href = pdfUrl;
+                pdfTitle.textContent = title;
+                previewPanel.classList.remove('hidden');
+                placeholder.classList.add('hidden');
+
+                pdfViewer.querySelectorAll('[data-pdf-viewer-toggle]').forEach((button) => {
+                    if (!(button instanceof HTMLButtonElement)) {
+                        return;
+                    }
+
+                    setToggleButtonState(button, button === toggleButton);
+                });
+
+                setPdfStatus('');
+
+                return;
+            }
+
+            if (event.target.closest('[data-pdf-hide]')) {
                 hidePdf();
 
                 return;
             }
 
-            pdfFrame.src = pdfUrl;
-            pdfFrame.title = `PDF: ${title}`;
-            openPdfLink.href = pdfUrl;
-            pdfTitle.textContent = title;
-            previewPanel.classList.remove('hidden');
-            placeholder.classList.add('hidden');
+            const fullscreenButton = event.target.closest('[data-pdf-fullscreen]');
 
-            pdfViewer.querySelectorAll('[data-pdf-viewer-toggle]').forEach((button) => {
-                if (!(button instanceof HTMLButtonElement)) {
-                    return;
-                }
+            if (!(fullscreenButton instanceof HTMLButtonElement)) {
+                return;
+            }
 
-                setToggleButtonState(button, button === toggleButton);
+            const fullscreenFrameId = fullscreenButton.dataset.pdfFullscreen;
+            const fullscreenFrame = fullscreenFrameId
+                ? document.getElementById(fullscreenFrameId)
+                : null;
+
+            if (!(fullscreenFrame instanceof HTMLIFrameElement) || fullscreenFrame !== pdfFrame) {
+                setPdfStatus('No se encontró el visor para abrirlo en pantalla completa.');
+
+                return;
+            }
+
+            if (typeof fullscreenFrame.requestFullscreen !== 'function') {
+                setPdfStatus('Este navegador no permite mostrar el documento en pantalla completa.');
+
+                return;
+            }
+
+            try {
+                await fullscreenFrame.requestFullscreen();
+                setPdfStatus('');
+            } catch {
+                setPdfStatus('El navegador no permitió abrir el documento en pantalla completa.');
+            }
+        });
+    });
+};
+
+initializePdfViewers();
+
+const initializeApplicationCarousels = (root = document) => {
+    root.querySelectorAll('[data-application-carousel]').forEach((carousel) => {
+        if (carousel.dataset.interactionsInitialized === 'true') {
+            return;
+        }
+
+        carousel.dataset.interactionsInitialized = 'true';
+        const slides = Array.from(carousel.querySelectorAll('[data-application-slide]'));
+        const previousButton = carousel.querySelector('[data-application-previous]');
+        const nextButton = carousel.querySelector('[data-application-next]');
+        const counter = carousel.querySelector('[data-application-counter]');
+
+        if (
+            slides.length < 2
+            || !(previousButton instanceof HTMLButtonElement)
+            || !(nextButton instanceof HTMLButtonElement)
+        ) {
+            return;
+        }
+
+        let activeIndex = Math.max(0, slides.findIndex((slide) => !slide.hidden));
+
+        const showSlide = (index) => {
+            activeIndex = (index + slides.length) % slides.length;
+
+            slides.forEach((slide, slideIndex) => {
+                const isActive = slideIndex === activeIndex;
+                slide.hidden = !isActive;
+                slide.setAttribute('aria-hidden', String(!isActive));
             });
 
-            setPdfStatus('');
+            if (counter) {
+                counter.textContent = `Convocatoria ${activeIndex + 1} de ${slides.length}`;
+            }
+        };
 
-            return;
-        }
-
-        if (event.target.closest('[data-pdf-hide]')) {
-            hidePdf();
-
-            return;
-        }
-
-        const fullscreenButton = event.target.closest('[data-pdf-fullscreen]');
-
-        if (!(fullscreenButton instanceof HTMLButtonElement)) {
-            return;
-        }
-
-        const fullscreenFrameId = fullscreenButton.dataset.pdfFullscreen;
-        const fullscreenFrame = fullscreenFrameId
-            ? document.getElementById(fullscreenFrameId)
-            : null;
-
-        if (!(fullscreenFrame instanceof HTMLIFrameElement) || fullscreenFrame !== pdfFrame) {
-            setPdfStatus('No se encontró el visor para abrirlo en pantalla completa.');
-
-            return;
-        }
-
-        if (typeof fullscreenFrame.requestFullscreen !== 'function') {
-            setPdfStatus('Este navegador no permite mostrar el documento en pantalla completa.');
-
-            return;
-        }
-
-        try {
-            await fullscreenFrame.requestFullscreen();
-            setPdfStatus('');
-        } catch {
-            setPdfStatus('El navegador no permitió abrir el documento en pantalla completa.');
-        }
+        previousButton.addEventListener('click', () => showSlide(activeIndex - 1));
+        nextButton.addEventListener('click', () => showSlide(activeIndex + 1));
     });
-});
+};
 
-document.querySelectorAll('[data-application-carousel]').forEach((carousel) => {
-    const slides = Array.from(carousel.querySelectorAll('[data-application-slide]'));
-    const previousButton = carousel.querySelector('[data-application-previous]');
-    const nextButton = carousel.querySelector('[data-application-next]');
-    const counter = carousel.querySelector('[data-application-counter]');
+initializeApplicationCarousels();
 
-    if (
-        slides.length < 2
-        || !(previousButton instanceof HTMLButtonElement)
-        || !(nextButton instanceof HTMLButtonElement)
-    ) {
+document.addEventListener('app:content-updated', (event) => {
+    const root = event.detail?.root;
+
+    if (!(root instanceof HTMLElement)) {
         return;
     }
 
-    let activeIndex = Math.max(0, slides.findIndex((slide) => !slide.hidden));
-
-    const showSlide = (index) => {
-        activeIndex = (index + slides.length) % slides.length;
-
-        slides.forEach((slide, slideIndex) => {
-            const isActive = slideIndex === activeIndex;
-            slide.hidden = !isActive;
-            slide.setAttribute('aria-hidden', String(!isActive));
-        });
-
-        if (counter) {
-            counter.textContent = `Convocatoria ${activeIndex + 1} de ${slides.length}`;
-        }
-    };
-
-    previousButton.addEventListener('click', () => showSlide(activeIndex - 1));
-    nextButton.addEventListener('click', () => showSlide(activeIndex + 1));
+    initializePdfViewers(root);
+    initializeApplicationCarousels(root);
 });
 
 const formValidationErrors = new WeakMap();
@@ -2021,3 +2213,197 @@ document.addEventListener('change', (event) => {
         updateFormValidationError(event.target);
     }
 }, true);
+
+const asyncPageFeedback = document.querySelector('[data-async-page-feedback]');
+let asyncPageFeedbackTimer;
+
+const showAsyncPageFeedback = (message, tone = 'info') => {
+    if (!(asyncPageFeedback instanceof HTMLElement)) {
+        return;
+    }
+
+    window.clearTimeout(asyncPageFeedbackTimer);
+    asyncPageFeedback.textContent = message;
+    asyncPageFeedback.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+    asyncPageFeedback.classList.remove(
+        'hidden',
+        'border-sky-200',
+        'bg-sky-50',
+        'text-sky-900',
+        'border-emerald-200',
+        'bg-emerald-50',
+        'text-emerald-900',
+        'border-red-200',
+        'bg-red-50',
+        'text-red-900',
+    );
+
+    const toneClasses = tone === 'error'
+        ? ['border-red-200', 'bg-red-50', 'text-red-900']
+        : tone === 'success'
+            ? ['border-emerald-200', 'bg-emerald-50', 'text-emerald-900']
+            : ['border-sky-200', 'bg-sky-50', 'text-sky-900'];
+
+    asyncPageFeedback.classList.add(...toneClasses);
+    asyncPageFeedbackTimer = window.setTimeout(() => {
+        asyncPageFeedback.classList.add('hidden');
+    }, 6500);
+};
+
+document.addEventListener('submit', async (event) => {
+    if (event.defaultPrevented || !(event.target instanceof HTMLFormElement)) {
+        return;
+    }
+
+    const form = event.target;
+
+    if (!form.matches('[data-async-page-update]') || form.dataset.asyncSubmitting === 'true') {
+        return;
+    }
+
+    event.preventDefault();
+
+    if (!form.checkValidity()) {
+        form.reportValidity();
+
+        return;
+    }
+
+    const main = document.querySelector('main.app-content');
+    const submitter = event.submitter instanceof HTMLButtonElement || event.submitter instanceof HTMLInputElement
+        ? event.submitter
+        : null;
+
+    if (!(main instanceof HTMLElement)) {
+        showAsyncPageFeedback('No se pudo actualizar esta pantalla. Inténtalo de nuevo.', 'error');
+
+        return;
+    }
+
+    const submitterWasDisabled = submitter?.disabled ?? false;
+    const spinner = document.createElement('span');
+
+    spinner.className = 'ml-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent align-[-0.2em]';
+    spinner.setAttribute('aria-hidden', 'true');
+    form.dataset.asyncSubmitting = 'true';
+    form.setAttribute('aria-busy', 'true');
+    main.setAttribute('aria-busy', 'true');
+    main.classList.add('is-page-updating');
+
+    if (submitter) {
+        submitter.disabled = true;
+        submitter.setAttribute('aria-busy', 'true');
+
+        if (submitter instanceof HTMLButtonElement) {
+            submitter.append(spinner);
+        }
+    }
+
+    const clearBusyState = () => {
+        delete form.dataset.asyncSubmitting;
+        form.removeAttribute('aria-busy');
+        main.removeAttribute('aria-busy');
+        main.classList.remove('is-page-updating');
+
+        if (submitter) {
+            submitter.disabled = submitterWasDisabled;
+            submitter.removeAttribute('aria-busy');
+            spinner.remove();
+        }
+    };
+
+    showAsyncPageFeedback(
+        form.querySelector('input[type="file"]') ? 'Subiendo archivo…' : 'Procesando solicitud…',
+    );
+
+    try {
+        const actionUrl = new URL(form.action, window.location.href);
+
+        if (actionUrl.origin !== window.location.origin) {
+            throw new Error('La acción del formulario debe pertenecer a este sitio.');
+        }
+
+        const formData = new FormData(form);
+
+        if (submitter?.name) {
+            formData.append(submitter.name, submitter.value);
+        }
+
+        const response = await fetch(actionUrl, {
+            method: form.method.toUpperCase(),
+            body: formData,
+            credentials: 'same-origin',
+            headers: {
+                Accept: 'text/html',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        });
+        const responseUrl = new URL(response.url, window.location.href);
+
+        if (responseUrl.origin !== window.location.origin) {
+            throw new Error('La respuesta del servidor redirigió fuera de este sitio.');
+        }
+
+        if (response.redirected && responseUrl.pathname.endsWith('/login')) {
+            window.location.assign(responseUrl.href);
+
+            return;
+        }
+
+        if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) {
+            throw new Error(`El servidor no pudo completar la acción (HTTP ${response.status}).`);
+        }
+
+        const responseHtml = await response.text();
+        const updatedDocument = new DOMParser().parseFromString(responseHtml, 'text/html');
+        const updatedMain = updatedDocument.querySelector('main.app-content');
+
+        if (!updatedMain) {
+            throw new Error('La respuesta del servidor no contiene el contenido esperado.');
+        }
+
+        const openDetails = Array.from(main.querySelectorAll('details'), (details) => details.open);
+        const previousScrollBehavior = document.documentElement.style.scrollBehavior;
+        const scrollPosition = {
+            left: window.scrollX,
+            top: window.scrollY,
+        };
+
+        main.innerHTML = updatedMain.innerHTML;
+        document.title = updatedDocument.title || document.title;
+        window.history.replaceState(null, '', responseUrl.href);
+
+        main.querySelectorAll('details').forEach((details, index) => {
+            if (typeof openDetails[index] === 'boolean') {
+                details.open = openDetails[index];
+            }
+        });
+
+        document.dispatchEvent(new CustomEvent('app:content-updated', {
+            detail: { root: main },
+        }));
+
+        document.documentElement.style.scrollBehavior = 'auto';
+        window.scrollTo(scrollPosition.left, scrollPosition.top);
+        requestAnimationFrame(() => {
+            document.documentElement.style.scrollBehavior = previousScrollBehavior;
+        });
+
+        clearBusyState();
+        main.classList.add('is-page-updated');
+        window.setTimeout(() => main.classList.remove('is-page-updated'), 250);
+        showAsyncPageFeedback(
+            updatedMain.querySelector('[role="alert"]')
+                ? 'Revisa los mensajes de error del formulario.'
+                : 'La operación se completó correctamente.',
+            updatedMain.querySelector('[role="alert"]') ? 'error' : 'success',
+        );
+    } catch (error) {
+        clearBusyState();
+        console.error('No se pudo actualizar la página después de la acción.', error);
+        showAsyncPageFeedback(
+            'No se pudo completar la acción. Revisa tu conexión e inténtalo de nuevo.',
+            'error',
+        );
+    }
+});

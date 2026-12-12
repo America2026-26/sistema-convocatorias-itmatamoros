@@ -283,14 +283,18 @@ class TeachingPlazaAvailability
 
     public function positionCodeFromBudgetKey(string $budgetKey): ?string
     {
-        if (preg_match('/E\d{4}/i', $budgetKey, $matches) !== 1) {
+        if (preg_match_all('/E\d{4}/i', $budgetKey, $matches) === false) {
             return null;
         }
 
-        $positionCode = mb_strtoupper($matches[0]);
+        foreach ($matches[0] as $match) {
+            $positionCode = mb_strtoupper($match);
 
-        return array_key_exists($positionCode, Convocatoria::TEACHING_POSITIONS)
-            ? $positionCode
-            : null;
+            if (array_key_exists($positionCode, Convocatoria::TEACHING_POSITIONS)) {
+                return $positionCode;
+            }
+        }
+
+        return null;
     }
 }

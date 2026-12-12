@@ -92,7 +92,7 @@
                         <p class="mt-1 text-sm text-gray-600">Cada archivo actualiza únicamente el catálogo del tipo de personal indicado.</p>
                     </div>
                     <div class="grid gap-4 p-5 md:grid-cols-2">
-                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data"
+                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data" data-async-page-update
                             class="flex flex-col gap-4 rounded-lg border border-gray-200 p-4">
                             @csrf
                             <div>
@@ -106,7 +106,7 @@
                                 <input id="archivo_plazas" name="archivo_plazas" type="file" accept=".xls,.xlsx" required
                                     class="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2">
                                 <p class="mt-1 text-xs leading-5 text-gray-500">
-                                    Encabezados: UR, CLAVE PRESUPUESTAL, DIAGONALES, DESCRIPCION DE LA PLAZA, CATEGORIA,
+                                    Encabezados: ID, UR, CLAVE PRESUPUESTAL, DIAGONALES, DESCRIPCION DE LA PLAZA, CATEGORIA,
                                     HORAS DE LA PLAZA, ADSCRIPCION, DEPARTAMENTO DE ADSCRIPCION, AREA DE CONOCIMIENTO,
                                     DISCIPLINA DEL AREA DE CONOCIMIENTO, ASIGNATURAS, DIAS DE TRABAJO, HORARIO DE LABORES,
                                     PERIODO DE CONTRATACION, PERFIL ACADEMICO REQUERIDO, REQUISITOS REGLAMENTARIOS APLICABLES,
@@ -117,10 +117,12 @@
                                 <details class="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-950">
                                     <summary class="cursor-pointer font-semibold">Ver orden de columnas del Excel docente</summary>
                                     <p class="mt-2 leading-6">
-                                        Coloca estos 23 encabezados en la primera fila y en el orden indicado. <code>UR</code>
-                                        identifica la unidad responsable y debe ser la primera columna.
+                                        Coloca estos 24 encabezados en la primera fila y en el orden indicado. <code>ID</code>
+                                        debe ser la primera columna y contener un entero positivo único por fila.
+                                        <code>UR</code> identifica la unidad responsable.
                                     </p>
                                     <ol class="mt-2 list-inside list-decimal space-y-1">
+                                        <li><code>ID</code></li>
                                         <li><code>UR</code></li>
                                         <li><code>CLAVE PRESUPUESTAL</code></li>
                                         <li><code>DIAGONALES</code></li>
@@ -171,7 +173,7 @@
                             </button>
                         </form>
 
-                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data"
+                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data" data-async-page-update
                             class="flex flex-col gap-4 rounded-lg border border-gray-200 p-4">
                             @csrf
                             <div>
@@ -185,8 +187,8 @@
                                 <input id="archivo_plazas_no_docentes" name="archivo_plazas_no_docentes" type="file" accept=".xls,.xlsx" required
                                     class="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2">
                                 <p class="mt-1 text-xs leading-5 text-gray-500">
-                                    Usa exactamente los mismos 23 encabezados y el mismo orden que el Excel de Información Personal Docente:
-                                    UR, CLAVE PRESUPUESTAL, DIAGONALES, DESCRIPCION DE LA PLAZA, CATEGORIA,
+                                    Usa exactamente los mismos 24 encabezados y el mismo orden que el Excel de Información Personal Docente:
+                                    ID, UR, CLAVE PRESUPUESTAL, DIAGONALES, DESCRIPCION DE LA PLAZA, CATEGORIA,
                                     HORAS DE LA PLAZA, ADSCRIPCION, DEPARTAMENTO DE ADSCRIPCION, AREA DE CONOCIMIENTO,
                                     DISCIPLINA DEL AREA DE CONOCIMIENTO, ASIGNATURAS, DIAS DE TRABAJO, HORARIO DE LABORES,
                                     PERIODO DE CONTRATACION, PERFIL ACADEMICO REQUERIDO, REQUISITOS REGLAMENTARIOS APLICABLES,
@@ -224,7 +226,7 @@
                             </button>
                         </form>
 
-                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data"
+                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data" data-async-page-update
                             class="flex flex-col gap-4 rounded-lg border border-gray-200 p-4">
                             @csrf
                             <div>
@@ -238,7 +240,8 @@
                                 <input id="archivo_salarios" name="archivo_salarios" type="file" accept=".xls,.xlsx" required
                                     class="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2">
                                 <p class="mt-1 text-xs leading-5 text-gray-500">
-                                    Requiere los encabezados CLAVE PRESUPUESTAL y SUELDO MENSUAL; el sueldo debe ser numérico.
+                                    Encabezados: ID, DIAGONAL, CLAVE PRESUPUESTAL y SUELDO MENSUAL.
+                                    ID debe ser entero positivo único; cada diagonal debe ser única y el sueldo numérico.
                                 </p>
                                 @error('archivo_salarios')
                                     <p class="mt-1 text-sm text-red-700">{{ $message }}</p>
@@ -255,7 +258,7 @@
                             </button>
                         </form>
 
-                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data"
+                        <form action="{{ route('admin.catalogos-excel.store') }}" method="POST" enctype="multipart/form-data" data-async-page-update
                             class="flex flex-col gap-4 rounded-lg border border-gray-200 p-4">
                             @csrf
                             <div>
@@ -269,12 +272,18 @@
                                 <input id="archivo_salarios_no_docentes" name="archivo_salarios_no_docentes" type="file" accept=".xls,.xlsx" required
                                     class="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-gray-100 file:px-3 file:py-2">
                                 <p class="mt-1 text-xs leading-5 text-gray-500">
-                                    Requiere los encabezados CLAVE PRESUPUESTAL y SUELDO MENSUAL; el sueldo debe ser numérico.
+                                    Encabezados: ID, DIAGONAL, CLAVE PRESUPUESTAL, SUELDO MENSUAL y DESPENSA MENSUAL.
+                                    ID debe ser entero positivo único; cada diagonal debe ser única y ambos importes numéricos.
                                 </p>
                                 @error('archivo_salarios_no_docentes')
                                     <p class="mt-1 text-sm text-red-700">{{ $message }}</p>
                                 @enderror
                             </div>
+                            <a href="{{ asset('ejemplos/plazas_sueldos_no_docentes_mensuales.xlsx') }}"
+                                download="plazas_sueldos_no_docentes_mensuales.xlsx"
+                                class="text-sm font-semibold text-rose-900 underline hover:text-rose-700">
+                                Descargar ejemplo salarial no docente (.xlsx)
+                            </a>
                             <button type="submit"
                                 class="mt-auto rounded-lg bg-rose-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-800">
                                 Importar salarios no docentes
@@ -339,7 +348,7 @@
                                                 class="rounded-lg border border-gray-200 px-3 py-2 text-xs font-semibold text-gray-600 transition hover:bg-gray-50">
                                                 Original
                                             </a>
-                                            <form action="{{ route('admin.catalogos-excel.destroy', $archivo) }}" method="POST"
+                                            <form action="{{ route('admin.catalogos-excel.destroy', $archivo) }}" method="POST" data-async-page-update
                                                 onsubmit="return confirm('¿Eliminar esta versión? Si está vigente, también se retirarán sus datos del catálogo en uso.')">
                                                 @csrf
                                                 @method('DELETE')

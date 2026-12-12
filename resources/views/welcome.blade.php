@@ -29,21 +29,21 @@
         <form action="{{ route('home') }}#convocatorias" method="GET"
             class="mb-8 grid grid-cols-1 items-end gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto]">
             <div>
-                <label for="filter_tipo_concurso" class="mb-1 block text-sm font-semibold text-gray-700">Categoría</label>
-                <select id="filter_tipo_concurso" name="tipo_concurso"
-                    class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
-                    <option value="" @selected($filters['tipo_concurso'] === '')>Todas</option>
-                    <option value="Abierta" @selected($filters['tipo_concurso'] === 'Abierta')>Abiertas</option>
-                    <option value="Cerrada" @selected($filters['tipo_concurso'] === 'Cerrada')>Cerradas</option>
-                </select>
-            </div>
-            <div>
                 <label for="filter_tipo_personal" class="mb-1 block text-sm font-semibold text-gray-700">Tipo de personal</label>
                 <select id="filter_tipo_personal" name="tipo_personal"
                     class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
                     <option value="" @selected($filters['tipo_personal'] === '')>Todos</option>
                     <option value="Docente" @selected($filters['tipo_personal'] === 'Docente')>Docente</option>
                     <option value="No docente" @selected($filters['tipo_personal'] === 'No docente')>No docente</option>
+                </select>
+            </div>
+            <div>
+                <label for="filter_tipo_concurso" class="mb-1 block text-sm font-semibold text-gray-700">Categoría</label>
+                <select id="filter_tipo_concurso" name="tipo_concurso"
+                    class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
+                    <option value="" @selected($filters['tipo_concurso'] === '')>Todas</option>
+                    <option value="Abierta" @selected($filters['tipo_concurso'] === 'Abierta')>Abiertas</option>
+                    <option value="Cerrada" @selected($filters['tipo_concurso'] === 'Cerrada')>Cerradas</option>
                 </select>
             </div>
             @if ($highlightedPlaza !== null)

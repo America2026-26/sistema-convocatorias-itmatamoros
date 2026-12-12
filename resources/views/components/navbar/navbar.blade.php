@@ -1,9 +1,9 @@
-<header class="sticky top-0 z-50 brand-surface shadow-lg">
-    <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+<header class="sticky top-0 z-50 h-[4.5rem] shrink-0 brand-surface shadow-lg">
+    <div class="flex h-full w-full items-center justify-between gap-3 px-4 sm:px-6 xl:px-8">
         <a href="{{ url('/') }}" class="flex min-w-0 items-center gap-3">
             <img src="https://dev.matamoros.tecnm.mx/tecnm_itm/sitio/drive/logo-del-tec-guindo-289x300.png"
                 alt="Logotipo del Instituto Tecnológico de Matamoros"
-                class="h-11 w-auto shrink-0 object-contain sm:h-14">
+                class="h-10 w-auto shrink-0 object-contain sm:h-12">
             <span class="min-w-0">
                 <span class="block text-sm font-bold leading-tight sm:text-base">Sistema de Convocatorias</span>
                 <span class="hidden text-xs text-white/80 sm:block">Instituto Tecnológico de Matamoros</span>
@@ -12,8 +12,14 @@
 
         <div class="flex items-center gap-2">
             @auth
-                <nav aria-label="Navegación principal" class="hidden items-center gap-1 xl:flex">
+                <nav id="desktop-sidebar-navigation" aria-label="Navegación principal"
+                    class="app-sidebar-nav hidden flex-col gap-1 border-r border-gray-200 bg-white px-3 py-5 text-gray-700 shadow-sm xl:fixed xl:bottom-0 xl:left-0 xl:top-[4.5rem] xl:z-40 xl:flex xl:w-72 xl:overflow-y-auto">
+                    <div class="mb-3 border-b border-gray-100 px-3 pb-4 pt-1">
+                        <p class="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-500">Espacio de trabajo</p>
+                        <p class="mt-1 truncate text-sm font-bold text-gray-900">{{ auth()->user()->roleLabel() }}</p>
+                    </div>
                     <a href="{{ route('dashboard') }}"
+                        aria-current="{{ request()->routeIs('dashboard', 'admin.dashboard', 'dictaminador.dashboard') ? 'page' : 'false' }}"
                         class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                         <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                             <rect x="3" y="3" width="7" height="7" rx="1.5" stroke-width="1.8" />
@@ -25,6 +31,7 @@
                     </a>
                     @if (auth()->user()->hasAdministrativeAccess())
                         <a href="{{ route('admin.convocatorias.index') }}"
+                            aria-current="{{ request()->routeIs('admin.convocatorias.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -33,6 +40,7 @@
                             <span>Convocatorias</span>
                         </a>
                         <a href="{{ route('admin.users.index') }}"
+                            aria-current="{{ request()->routeIs('admin.users.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <circle cx="9" cy="8" r="3" stroke-width="1.8" />
@@ -41,6 +49,7 @@
                             <span>Cuentas</span>
                         </a>
                         <a href="{{ route('admin.postulaciones.index') }}"
+                            aria-current="{{ request()->routeIs('admin.postulaciones.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <path d="M3.5 7.5a2 2 0 0 1 2-2h5l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -49,6 +58,7 @@
                             <span>Expedientes</span>
                         </a>
                         <a href="{{ route('admin.inconformidades.index') }}"
+                            aria-current="{{ request()->routeIs('admin.inconformidades.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -57,6 +67,7 @@
                             <span>Inconformidades</span>
                         </a>
                         <a href="{{ route('admin.audit-logs.index') }}"
+                            aria-current="{{ request()->routeIs('admin.audit-logs.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <circle cx="12" cy="12" r="9" stroke-width="1.8" />
@@ -67,6 +78,7 @@
 
                     @elseif (auth()->user()->role === \App\Models\User::ROLE_REVIEWER)
                         <a href="{{ route('dictaminador.convocatorias.index') }}"
+                            aria-current="{{ request()->routeIs('dictaminador.convocatorias.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -75,6 +87,7 @@
                             <span>Convocatorias</span>
                         </a>
                         <a href="{{ route('dictaminador.postulantes.index') }}"
+                            aria-current="{{ request()->routeIs('dictaminador.postulantes.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <circle cx="9" cy="8" r="3" stroke-width="1.8" />
@@ -83,6 +96,7 @@
                             <span>Postulantes</span>
                         </a>
                         <a href="{{ route('dictaminador.segundo-filtro.index') }}"
+                            aria-current="{{ request()->routeIs('dictaminador.segundo-filtro.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <circle cx="12" cy="12" r="9" stroke-width="1.8" />
@@ -91,6 +105,7 @@
                             <span>Segundo filtro</span>
                         </a>
                         <a href="{{ route('dictaminador.inconformidades.index') }}"
+                            aria-current="{{ request()->routeIs('dictaminador.inconformidades.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -100,6 +115,7 @@
                         </a>
                     @else
                         <a href="{{ route('home') }}#convocatorias" data-applicant-convocatorias-link
+                            aria-current="{{ request()->routeIs('home') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -108,6 +124,7 @@
                             <span>Convocatorias</span>
                         </a>
                         <a href="{{ route('postulaciones.index') }}"
+                            aria-current="{{ request()->routeIs('postulaciones.*') ? 'page' : 'false' }}"
                             class="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                             <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                                 <path d="M8 4h8a2 2 0 0 1 2 2v14H6V6a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -136,7 +153,7 @@
                         @endif
                     </button>
                     <div id="notifications-dropdown" data-notifications-dropdown
-                        class="absolute right-0 top-full z-50 mt-2 hidden w-[min(22rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-800 shadow-xl">
+                        class="fixed left-1/2 top-20 z-50 hidden max-h-[calc(100dvh-6rem)] w-[calc(100vw-1.5rem)] max-w-sm -translate-x-1/2 overflow-x-hidden overflow-y-auto rounded-xl border border-gray-200 bg-white text-gray-800 shadow-xl md:absolute md:left-auto md:right-0 md:top-full md:mt-2 md:max-h-[calc(100dvh-6rem)] md:w-[min(22rem,calc(100vw-2rem))] md:translate-x-0">
                         <div class="flex items-center justify-between border-b border-gray-100 px-4 py-3">
                             <div>
                                 <p class="text-sm font-semibold text-gray-900">Notificaciones</p>
@@ -352,7 +369,7 @@
             @auth
                 <button type="button" data-navbar-toggle aria-controls="mobile-navigation" aria-expanded="false"
                     aria-label="Abrir menú de navegación"
-                    class="inline-flex items-center justify-center rounded-lg p-2 text-white transition hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-300 xl:hidden">
+                    class="inline-flex items-center justify-center rounded-lg p-2 text-white transition hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-indigo-300 xl:hidden">
                     <svg data-menu-icon class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                         aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
@@ -367,9 +384,22 @@
     </div>
 
     @auth
-        <nav id="mobile-navigation" data-navbar-menu aria-label="Navegación móvil"
-            class="hidden border-t border-white/15 px-4 pb-4 pt-2 xl:hidden">
+        <nav id="mobile-navigation" data-navbar-menu aria-label="Navegación móvil" aria-hidden="true" inert
+            class="app-mobile-navigation fixed bottom-3 left-3 top-[5rem] z-40 hidden w-[min(18rem,calc(100vw-3rem))] -translate-x-full overflow-y-auto rounded-2xl border border-gray-200 bg-white/95 px-4 py-4 text-gray-800 shadow-2xl backdrop-blur transition-transform duration-300 ease-out sm:w-72 xl:hidden">
+            <div class="mb-4 flex items-start justify-between gap-3 border-b border-gray-100 px-2 pb-4 pt-1">
+                <div class="min-w-0">
+                    <p class="text-[11px] font-semibold uppercase tracking-[0.16em] text-gray-500">Espacio de trabajo</p>
+                    <p class="mt-1 truncate text-sm font-bold text-gray-900">{{ auth()->user()->roleLabel() }}</p>
+                </div>
+                <button type="button" data-navbar-close aria-label="Cerrar menú de navegación"
+                    class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-500 transition hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-rose-700">
+                    <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 6l12 12M18 6 6 18" />
+                    </svg>
+                </button>
+            </div>
             <a href="{{ route('dashboard') }}"
+                aria-current="{{ request()->routeIs('dashboard', 'admin.dashboard', 'dictaminador.dashboard') ? 'page' : 'false' }}"
                 class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                 <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                     <rect x="3" y="3" width="7" height="7" rx="1.5" stroke-width="1.8" />
@@ -381,6 +411,7 @@
             </a>
             @if (auth()->user()->hasAdministrativeAccess())
                 <a href="{{ route('admin.convocatorias.index') }}"
+                    aria-current="{{ request()->routeIs('admin.convocatorias.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -389,6 +420,7 @@
                     <span>Convocatorias</span>
                 </a>
                 <a href="{{ route('admin.users.index') }}"
+                    aria-current="{{ request()->routeIs('admin.users.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <circle cx="9" cy="8" r="3" stroke-width="1.8" />
@@ -397,6 +429,7 @@
                     <span>Cuentas</span>
                 </a>
                 <a href="{{ route('admin.postulaciones.index') }}"
+                    aria-current="{{ request()->routeIs('admin.postulaciones.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <path d="M3.5 7.5a2 2 0 0 1 2-2h5l2 2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -405,6 +438,7 @@
                     <span>Expedientes</span>
                 </a>
                 <a href="{{ route('admin.inconformidades.index') }}"
+                    aria-current="{{ request()->routeIs('admin.inconformidades.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -413,6 +447,7 @@
                     <span>Inconformidades</span>
                 </a>
                 <a href="{{ route('admin.audit-logs.index') }}"
+                    aria-current="{{ request()->routeIs('admin.audit-logs.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <circle cx="12" cy="12" r="9" stroke-width="1.8" />
@@ -422,6 +457,7 @@
                 </a>
             @elseif (auth()->user()->role === \App\Models\User::ROLE_REVIEWER)
                 <a href="{{ route('dictaminador.convocatorias.index') }}"
+                    aria-current="{{ request()->routeIs('dictaminador.convocatorias.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -430,6 +466,7 @@
                     <span>Convocatorias</span>
                 </a>
                 <a href="{{ route('dictaminador.postulantes.index') }}"
+                    aria-current="{{ request()->routeIs('dictaminador.postulantes.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <circle cx="9" cy="8" r="3" stroke-width="1.8" />
@@ -438,6 +475,7 @@
                     <span>Postulantes</span>
                 </a>
                 <a href="{{ route('dictaminador.segundo-filtro.index') }}"
+                    aria-current="{{ request()->routeIs('dictaminador.segundo-filtro.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <circle cx="12" cy="12" r="9" stroke-width="1.8" />
@@ -446,6 +484,7 @@
                     <span>Segundo filtro</span>
                 </a>
                 <a href="{{ route('dictaminador.inconformidades.index') }}"
+                    aria-current="{{ request()->routeIs('dictaminador.inconformidades.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <path d="M5 5.5h14v11H9l-4 3v-14Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -455,6 +494,7 @@
                 </a>
             @else
                 <a href="{{ route('home') }}#convocatorias" data-applicant-convocatorias-link
+                    aria-current="{{ request()->routeIs('home') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -463,6 +503,7 @@
                     <span>Convocatorias</span>
                 </a>
                 <a href="{{ route('postulaciones.index') }}"
+                    aria-current="{{ request()->routeIs('postulaciones.*') ? 'page' : 'false' }}"
                     class="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition hover:bg-white/10">
                     <svg class="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
                         <path d="M8 4h8a2 2 0 0 1 2 2v14H6V6a2 2 0 0 1 2-2Z" stroke-width="1.8" stroke-linejoin="round" />
@@ -472,5 +513,7 @@
                 </a>
             @endif
         </nav>
+        <div data-sidebar-backdrop
+            class="fixed inset-0 top-[4.5rem] z-30 hidden bg-gray-950/40 backdrop-blur-[1px] xl:hidden"></div>
     @endauth
 </header>

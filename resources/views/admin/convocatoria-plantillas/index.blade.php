@@ -9,7 +9,7 @@
                 <x-back-button href="{{ route('dashboard') }}" label="Volver al panel" />
                 <h1 class="text-2xl font-bold text-gray-900">Plantillas de convocatorias</h1>
                 <p class="mt-1 text-sm text-gray-600">
-                    Publica por separado las plantillas DOCX de convocatorias abiertas y cerradas.
+                    Publica plantillas DOCX para convocatorias abiertas, cerradas y no docentes.
                 </p>
             </div>
         </header>
@@ -51,9 +51,10 @@
                 <section class="grid gap-4 sm:grid-cols-2" aria-label="Plantillas activas">
                     @foreach ($tipos as $tipo)
                         @php($plantillaActual = $plantillasActualesPorTipo->get($tipo))
+                        @php($tipoEtiqueta = $tipo === 'No docente' ? 'No Docente' : strtolower($tipo))
                         <article class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
                             <p class="text-xs font-semibold uppercase tracking-wide text-rose-900">Plantilla activa</p>
-                            <h2 class="mt-1 text-lg font-bold text-gray-900">Convocatoria {{ strtolower($tipo) }}</h2>
+                            <h2 class="mt-1 text-lg font-bold text-gray-900">Convocatoria {{ $tipoEtiqueta }}</h2>
                             @if ($plantillaActual)
                                 <p class="mt-2 text-sm text-gray-600">
                                     {{ $plantillaActual->isSystemTemplate() ? 'Formato actual integrado en el sistema.' : $plantillaActual->archivo_nombre }}
@@ -71,7 +72,13 @@
                                     </p>
                                 @endif
                             @else
-                                <p class="mt-2 text-sm text-gray-600">No hay una plantilla publicada para este tipo.</p>
+                                <p class="mt-2 text-sm text-gray-600">
+                                    @if ($tipo === 'No docente')
+                                        Publica una plantilla DOCX para generar convocatorias no docentes abiertas y cerradas.
+                                    @else
+                                        No hay una plantilla publicada para este tipo.
+                                    @endif
+                                </p>
                             @endif
                         </article>
                     @endforeach
@@ -110,17 +117,32 @@
 
                 <section class="grid gap-4 sm:grid-cols-2" aria-label="Publicar plantillas DOCX">
                     @foreach ($tipos as $tipo)
-                        <form action="{{ route('admin.convocatoria-plantillas.store') }}" method="POST" enctype="multipart/form-data"
+                        <form action="{{ route('admin.convocatoria-plantillas.store') }}" method="POST" enctype="multipart/form-data" data-async-page-update
                             class="flex flex-col gap-4 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
                             @csrf
                             <input type="hidden" name="tipo_concurso" value="{{ $tipo }}">
                             <div>
                                 <p class="text-xs font-semibold uppercase tracking-wide text-rose-900">Nueva plantilla DOCX</p>
-                                <h2 class="mt-1 text-lg font-bold text-gray-900">Convocatoria {{ strtolower($tipo) }}</h2>
+                                <h2 class="mt-1 text-lg font-bold text-gray-900">
+                                    @if ($tipo === 'No docente')
+                                        Plantilla de convocatorias No Docente
+                                    @else
+                                        Convocatoria {{ strtolower($tipo) }}
+                                    @endif
+                                </h2>
                                 <p class="mt-1 text-sm leading-6 text-gray-600">
                                     Al publicarla, quedará activa y la versión anterior se conservará en el historial.
                                 </p>
-                                @if ($tipo === 'Abierta')
+                                @if ($tipo === 'No docente')
+                                    <p class="mt-2 text-xs leading-5 text-gray-600">
+                                        Esta plantilla se usará para todas las convocatorias no docentes, sean abiertas o cerradas.
+                                        Incluye los marcadores DOCX que necesites, por ejemplo ${clave_o_grupo},
+                                        ${jornada}, ${diagonal}, ${descripcion_plaza}, ${categoria_nivel}, ${salario},
+                                        ${despensa_mensual}, ${fecha_inicio}, ${fecha_fin}, ${dia_desierto},
+                                        ${fecha_inicio_dit}, ${fecha_fin_dit}, ${fecha_resultados_pre},
+                                        ${fecha_inconformidad}, ${hora_inicio_in}, ${hora_fin_in} y ${fecha_dictamen_def}.
+                                    </p>
+                                @elseif ($tipo === 'Abierta')
                                     <p class="mt-2 text-xs leading-5 text-gray-600">
                                         En convocatorias abiertas docentes, conserva los rótulos de las tablas o usa marcadores como ${numero_convocatoria}, ${clave_presupuestal} y ${descripcion_plaza} para indicar dónde insertar los datos.
                                     </p>
@@ -158,7 +180,7 @@
 
                 <aside class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
                     Los archivos DOCX se almacenan de forma privada. Cada versión subida puede descargarse en DOCX o PDF;
-                    las plantillas integradas ya no ofrecen PDFs de muestra y las convocatorias cerradas requieren una plantilla DOCX publicada.
+                    las convocatorias cerradas docentes y todas las no docentes requieren una plantilla DOCX publicada.
                 </aside>
             </div>
         </div>
@@ -223,7 +245,7 @@
                                                     class="rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-900 transition hover:bg-rose-50">
                                                     PDF
                                                 </a>
-                                                <form action="{{ route('admin.convocatoria-plantillas.destroy', $plantilla) }}" method="POST"
+                                                <form action="{{ route('admin.convocatoria-plantillas.destroy', $plantilla) }}" method="POST" data-async-page-update
                                                     onsubmit="return confirm('¿Eliminar esta versión DOCX? Si es la plantilla activa, se restaurará la versión anterior disponible.')">
                                                     @csrf
                                                     @method('DELETE')

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\GenerateConvocatoriaPdf;
 use App\Models\AuditLog;
 use App\Models\CatalogoPlaza;
 use App\Models\CatalogoSalario;
@@ -89,7 +90,7 @@ class ConvocatoriaController extends Controller
         $data = $this->validatedData($request, $plazaAvailability);
         $actor = $request->user();
 
-        DB::transaction(function () use ($data, $actor): void {
+        $convocatoria = DB::transaction(function () use ($data, $actor): Convocatoria {
             $this->lockConvocatoriaNumberSequence();
             $numeroConvocatoria = $data['numero_convocatoria']
                 ?? $this->nextConvocatoriaNumber(
@@ -113,7 +114,11 @@ class ConvocatoriaController extends Controller
                 'convocatoria_id' => $convocatoria->id,
                 'after' => $this->auditableAttributes($convocatoria),
             ]);
+
+            return $convocatoria;
         });
+
+        GenerateConvocatoriaPdf::dispatch($convocatoria->id);
 
         return redirect()->route('admin.convocatorias.index')
             ->with('status', 'La convocatoria fue creada.');
@@ -134,7 +139,7 @@ class ConvocatoriaController extends Controller
         $data = $this->validatedData($request, $plazaAvailability, $convocatoria);
         $actor = $request->user();
 
-        DB::transaction(function () use ($data, $convocatoria, $actor): void {
+        $convocatoria = DB::transaction(function () use ($data, $convocatoria, $actor): Convocatoria {
             $this->lockConvocatoriaNumberSequence();
             $convocatoria = Convocatoria::query()->lockForUpdate()->findOrFail($convocatoria->id);
             $before = $this->auditableAttributes($convocatoria);
@@ -155,13 +160,18 @@ class ConvocatoriaController extends Controller
             $data['numero_convocatoria'] = $numeroConvocatoria;
             $data['detalles_especificos']['numero_convocatoria'] = $numeroConvocatoria;
             $convocatoria->update($data);
+            $convocatoria->refresh();
 
             AuditLog::record('convocatoria.updated', $actor, null, [
                 'convocatoria_id' => $convocatoria->id,
                 'before' => $before,
-                'after' => $this->auditableAttributes($convocatoria->refresh()),
+                'after' => $this->auditableAttributes($convocatoria),
             ]);
+
+            return $convocatoria;
         });
+
+        GenerateConvocatoriaPdf::dispatch($convocatoria->id);
 
         return redirect()->route('admin.convocatorias.index')
             ->with('status', 'La convocatoria fue actualizada.');
@@ -280,17 +290,31 @@ class ConvocatoriaController extends Controller
         TeachingPlazaAvailability $plazaAvailability,
         ?Convocatoria $convocatoria = null,
     ): array {
+        $allowedPersonnelTypes = $convocatoria === null
+            ? ['Docente', 'No docente']
+            : [$convocatoria->tipo_personal];
+
         $classification = $request->validate([
             'tipo_concurso' => ['required', Rule::in(['Abierta', 'Cerrada'])],
-            'tipo_personal' => ['required', Rule::in(['Docente', 'No docente'])],
+            'tipo_personal' => ['required', Rule::in($allowedPersonnelTypes)],
+        ], [
+            'tipo_personal.in' => 'El tipo de personal no puede cambiarse después de crear la convocatoria.',
         ]);
         $isNewConvocatoria = $convocatoria === null;
-        $requestedDetails = array_replace([
-            'hora_inicio_m' => '12:00',
-            'hora_fin_m' => '14:00',
-            'hora_inicio_v' => '16:00',
-            'hora_fin_v' => '19:00',
-        ], (array) $request->input('detalles', []));
+        $defaultReceptionHours = $isNewConvocatoria && $classification['tipo_personal'] === 'No docente'
+            ? [
+                'hora_inicio_m' => '12:00',
+                'hora_fin_m' => '13:00',
+                'hora_inicio_v' => '17:00',
+                'hora_fin_v' => '19:00',
+            ]
+            : [
+                'hora_inicio_m' => '12:00',
+                'hora_fin_m' => '14:00',
+                'hora_inicio_v' => '16:00',
+                'hora_fin_v' => '19:00',
+            ];
+        $requestedDetails = array_replace($defaultReceptionHours, (array) $request->input('detalles', []));
         $request->merge(['detalles' => $requestedDetails]);
         $requestedDiagonal = $requestedDetails['diagonal'] ?? null;
         $usesDiagonalLookup = is_string($requestedDiagonal) && trim($requestedDiagonal) !== '';
@@ -310,12 +334,33 @@ class ConvocatoriaController extends Controller
         }
 
         $this->applyCatalogValues($request, $classification, $convocatoria, $plazaAvailability);
+        $unavailableDiagonals = $plazaAvailability->unavailableDiagonals(
+            $classification['tipo_personal'],
+            $convocatoria,
+        );
+        $currentDiagonal = data_get($convocatoria?->detalles_especificos ?? [], 'diagonal');
+        $requestedDiagonal = data_get($request->input('detalles', []), 'diagonal');
+        $isPreservingCurrentDiagonal = $convocatoria !== null
+            && $convocatoria->tipo_personal === $classification['tipo_personal']
+            && is_string($currentDiagonal)
+            && is_string($requestedDiagonal)
+            && mb_strtoupper(trim($currentDiagonal)) === mb_strtoupper(trim($requestedDiagonal));
+
+        if ($isPreservingCurrentDiagonal) {
+            $normalizedCurrentDiagonal = mb_strtoupper(trim($currentDiagonal));
+            $unavailableDiagonals = array_values(array_filter(
+                $unavailableDiagonals,
+                fn (string $diagonal): bool => mb_strtoupper(trim($diagonal)) !== $normalizedCurrentDiagonal,
+            ));
+        }
+
         $detailRules = $this->detailRules(
             $classification['tipo_personal'],
             $classification['tipo_concurso'],
             $usesDiagonalLookup ? [] : $plazaAvailability->unavailablePositionCodes($convocatoria),
             $usesDiagonalLookup ? [] : $plazaAvailability->unavailableBudgetKeys($classification['tipo_personal'], $convocatoria),
-            $plazaAvailability->unavailableDiagonals($classification['tipo_personal'], $convocatoria),
+            $unavailableDiagonals,
+            $isNewConvocatoria,
         );
         $numeroConvocatoriaRecibido = $request->input('numero_convocatoria');
         if ($numeroConvocatoriaRecibido !== null && ! is_string($numeroConvocatoriaRecibido)) {
@@ -429,6 +474,24 @@ class ConvocatoriaController extends Controller
                 ? $convocatoria?->numero_convocatoria
                 : $numeroConvocatoriaSolicitado);
         $details = $data['detalles'];
+        if ($convocatoria !== null && $classification['tipo_personal'] === 'No docente') {
+            foreach ([
+                'dia_desierto',
+                'fecha_inicio_dit',
+                'fecha_fin_dit',
+                'fecha_resultados_pre',
+                'fecha_inconformidad',
+                'hora_inicio_in',
+                'hora_fin_in',
+                'fecha_dictamen_def',
+            ] as $scheduleField) {
+                if (! array_key_exists($scheduleField, $details)
+                    && array_key_exists($scheduleField, $convocatoria->detalles_especificos ?? [])) {
+                    $details[$scheduleField] = $convocatoria->detalles_especificos[$scheduleField];
+                }
+            }
+        }
+
         if ($convocatoria === null) {
             $publicationDate = Carbon::parse($data['fecha_publicacion'])->toDateString();
             $closingDate = Carbon::parse($data['fecha_fin'])->toDateString();
@@ -587,11 +650,28 @@ class ConvocatoriaController extends Controller
         ]);
         $publicationDate = Carbon::parse($input['fecha_publicacion'])->startOfDay();
         $closingDate = $publicationDate->copy()->addWeekdays(10);
-        $reviewDeadline = $publicationDate->copy()->addDays(60);
-        $requestedClosingDate = $tipoPersonal === 'No docente'
-            ? $request->input('fecha_fin') ?: $closingDate->toDateString()
-            : $closingDate->toDateString();
+        $reviewDeadline = $publicationDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1);
+        $requestedClosingDate = $closingDate->toDateString();
+        if ($tipoPersonal === 'No docente' && $request->filled('fecha_fin')) {
+            $requestedClosingDate = $request->validate([
+                'fecha_fin' => ['required', 'date'],
+            ])['fecha_fin'];
+        }
         $details = (array) $request->input('detalles', []);
+
+        if ($tipoPersonal === 'No docente') {
+            $scheduleBaseDate = Carbon::parse($requestedClosingDate)->startOfDay();
+            $details = array_replace([
+                'dia_desierto' => $scheduleBaseDate->copy()->addDay()->toDateString(),
+                'fecha_inicio_dit' => $scheduleBaseDate->copy()->addDay()->toDateString(),
+                'fecha_fin_dit' => $scheduleBaseDate->copy()->addDays(31)->toDateString(),
+                'fecha_resultados_pre' => $scheduleBaseDate->copy()->addDays(32)->toDateString(),
+                'fecha_inconformidad' => $scheduleBaseDate->copy()->addDays(32)->toDateString(),
+                'hora_inicio_in' => '12:00',
+                'hora_fin_in' => '13:00',
+                'fecha_dictamen_def' => $scheduleBaseDate->copy()->addDays(49)->toDateString(),
+            ], $details);
+        }
 
         $request->merge([
             'fecha_inicio' => $publicationDate->toDateString(),
@@ -697,6 +777,7 @@ class ConvocatoriaController extends Controller
         array $reservedPlazaCodes,
         array $reservedBudgetKeys,
         array $reservedDiagonals,
+        bool $isNewConvocatoria,
     ): array {
         $catalogFieldRules = [
             'clave_presupuestal' => ['nullable', 'string', 'max:100'],
@@ -728,6 +809,16 @@ class ConvocatoriaController extends Controller
             'fecha_limite_dictamenes' => ['nullable', 'date'],
             'fecha_fin_vigencia' => ['nullable', 'date'],
             'salario' => ['nullable', 'numeric', 'min:0', 'max:9999999999'],
+        ];
+        $nonTeachingScheduleRules = [
+            'dia_desierto' => [$isNewConvocatoria ? 'required' : 'nullable', 'date'],
+            'fecha_inicio_dit' => [$isNewConvocatoria ? 'required' : 'nullable', 'date'],
+            'fecha_fin_dit' => [$isNewConvocatoria ? 'required' : 'nullable', 'date'],
+            'fecha_resultados_pre' => [$isNewConvocatoria ? 'required' : 'nullable', 'date'],
+            'fecha_inconformidad' => [$isNewConvocatoria ? 'required' : 'nullable', 'date'],
+            'hora_inicio_in' => [$isNewConvocatoria ? 'required' : 'nullable', 'date_format:H:i'],
+            'hora_fin_in' => [$isNewConvocatoria ? 'required' : 'nullable', 'date_format:H:i'],
+            'fecha_dictamen_def' => [$isNewConvocatoria ? 'required' : 'nullable', 'date'],
         ];
 
         return match ([$tipoPersonal, $tipoConcurso]) {
@@ -797,6 +888,7 @@ class ConvocatoriaController extends Controller
             ],
             ['No docente', 'Abierta'] => [
                 ...$catalogFieldRules,
+                ...$nonTeachingScheduleRules,
                 'instituto' => ['nullable', 'string', 'max:255'],
                 'clave_presupuestal' => ['required', 'string', 'max:100', Rule::notIn($reservedBudgetKeys)],
                 'descripcion_plaza' => ['required', 'string', 'max:500'],
@@ -808,6 +900,8 @@ class ConvocatoriaController extends Controller
                 'escolaridad_minima' => ['required', 'string', 'max:2000'],
                 'competencias' => ['required', 'string', 'max:5000'],
                 'requisitos_ingreso' => ['required', 'string', 'max:5000'],
+                'generales' => ['nullable', 'string', 'max:5000'],
+                'despensa_mensual' => ['nullable', 'numeric', 'min:0', 'max:9999999999'],
                 'alternativas_seleccionadas' => ['nullable', 'array', 'max:2'],
                 'alternativas_seleccionadas.*' => ['required', 'string', 'distinct:strict', Rule::in(['1', '2'])],
                 'alternativa1' => ['nullable', 'string', 'max:5000'],
@@ -815,6 +909,7 @@ class ConvocatoriaController extends Controller
             ],
             ['No docente', 'Cerrada'] => [
                 ...$catalogFieldRules,
+                ...$nonTeachingScheduleRules,
                 'instituto' => ['nullable', 'string', 'max:255'],
                 'clave_presupuestal' => ['required', 'string', 'max:100', Rule::notIn($reservedBudgetKeys)],
                 'descripcion_plaza' => ['required', 'string', 'max:500'],
@@ -826,6 +921,7 @@ class ConvocatoriaController extends Controller
                 'competencias' => ['required', 'string', 'max:5000'],
                 'requisitos_ingreso' => ['required', 'string', 'max:5000'],
                 'generales' => ['nullable', 'string', 'max:5000'],
+                'despensa_mensual' => ['nullable', 'numeric', 'min:0', 'max:9999999999'],
                 'fecha_fin_vigencia' => ['required', 'date'],
                 'fecha_limite_dictamenes' => ['required', 'date'],
                 'factor_aptitud' => ['nullable', 'string', 'max:5000'],
@@ -1047,16 +1143,30 @@ class ConvocatoriaController extends Controller
         $salary = CatalogoSalario::query()
             ->where('tipo_personal', $personnelType)
             ->where('clave_presupuestal', $plaza->clave_presupuestal)
-            ->value('sueldo_mensual');
+            ->where('diagonal', $plaza->diagonal)
+            ->first();
+
+        if ($salary === null) {
+            $salary = CatalogoSalario::query()
+                ->where('tipo_personal', $personnelType)
+                ->where('clave_presupuestal', $plaza->clave_presupuestal)
+                ->whereNull('diagonal')
+                ->first();
+        }
 
         if ($salary !== null) {
-            $catalogValues['salario'] = $salary;
+            $catalogValues['salario'] = $salary->sueldo_mensual;
+
+            if ($personnelType === CatalogoPlaza::PERSONNEL_NON_TEACHING) {
+                $catalogValues['despensa_mensual'] = $salary->despensa_mensual;
+            }
         }
 
         $isAutomaticTeachingCreation = $convocatoria === null
             && $classification['tipo_personal'] === 'Docente'
             && $classification['tipo_concurso'] === 'Abierta';
-        $allowsCatalogOverrides = $isAutomaticTeachingCreation
+        $allowsCatalogOverrides = $convocatoria !== null
+            || $isAutomaticTeachingCreation
             || $classification['tipo_concurso'] === 'Cerrada'
             || $classification['tipo_personal'] === 'No docente';
         if ($allowsCatalogOverrides) {

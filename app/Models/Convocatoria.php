@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Convocatoria extends Model
 {
+    public const PUBLICATION_VALIDITY_DAYS = 60;
+
     public const TEACHING_POSITIONS = [
         'E3617' => 'Nivel 17 · ½ Tiempo (+6a9 hrs)',
         'E3717' => 'Nivel 17 · ¾ Tiempo (+6a9 hrs)',
@@ -139,7 +141,7 @@ class Convocatoria extends Model
 
         $deadline = $this->fecha_publicacion->copy()->startOfDay();
 
-        return $deadline->addDays(60);
+        return $deadline->addDays(self::PUBLICATION_VALIDITY_DAYS - 1);
     }
 
     public function isVisibleToReviewer(): bool
@@ -183,7 +185,7 @@ class Convocatoria extends Model
 
     public function scopeVisibleToReviewer(Builder $query): Builder
     {
-        $naturalCutoff = today()->subDays(60)->toDateString();
+        $naturalCutoff = today()->subDays(self::PUBLICATION_VALIDITY_DAYS - 1)->toDateString();
 
         return $query
             ->whereNotNull('fecha_publicacion')

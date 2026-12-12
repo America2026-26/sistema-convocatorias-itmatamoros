@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -40,14 +41,16 @@ class CatalogoExcelControllerTest extends TestCase
             ->assertSee('download="informacion_personal_docente.xlsx"', false)
             ->assertSee('download="informacion_personal_no_docente.xlsx"', false)
             ->assertSee('download="plazas_sueldos_mensuales.xlsx"', false)
+            ->assertSee('download="plazas_sueldos_no_docentes_mensuales.xlsx"', false)
             ->assertSee('<details data-catalog-history', false)
             ->assertDontSee('<details data-catalog-history open', false)
             ->assertSee('Guía PDF pendiente de carga')
             ->assertDontSee('data-catalog-dialog')
             ->assertSee('Ver orden de columnas del Excel docente')
-            ->assertSee('mismos 23 encabezados y el mismo orden')
+            ->assertSee('mismos 24 encabezados y el mismo orden')
             ->assertSee('Al crear la convocatoria puedes aplicar ninguna, una o las dos opciones.')
             ->assertSeeInOrder([
+                'ID',
                 'UR',
                 'CLAVE PRESUPUESTAL',
                 'DIAGONALES',
@@ -72,20 +75,23 @@ class CatalogoExcelControllerTest extends TestCase
                 'RFC',
                 'CURP',
             ]);
+
+        $this->assertSame(4, substr_count((string) $response->getContent(), 'data-async-page-update'));
     }
 
-    public function test_teaching_example_workbook_uses_the_requested_23_column_order(): void
+    public function test_teaching_example_workbook_uses_the_requested_24_column_order(): void
     {
         $spreadsheet = IOFactory::load(public_path('ejemplos/informacion_personal_docente.xlsx'));
 
         try {
             $headers = $spreadsheet->getActiveSheet()
-                ->rangeToArray('A1:W1', null, true, true, false)[0];
+                ->rangeToArray('A1:X1', null, true, true, false)[0];
         } finally {
             $spreadsheet->disconnectWorksheets();
         }
 
         $this->assertSame([
+            'ID',
             'UR',
             'CLAVE PRESUPUESTAL',
             'DIAGONALES',
@@ -110,6 +116,41 @@ class CatalogoExcelControllerTest extends TestCase
             'RFC',
             'CURP',
         ], $headers);
+    }
+
+    public function test_salary_example_workbooks_use_the_new_column_order(): void
+    {
+        $examples = [
+            'plazas_sueldos_mensuales.xlsx' => [
+                'ID',
+                'DIAGONAL',
+                'CLAVE PRESUPUESTAL',
+                'SUELDO MENSUAL',
+            ],
+            'plazas_sueldos_no_docentes_mensuales.xlsx' => [
+                'ID',
+                'DIAGONAL',
+                'CLAVE PRESUPUESTAL',
+                'SUELDO MENSUAL',
+                'DESPENSA MENSUAL',
+            ],
+        ];
+
+        foreach ($examples as $filename => $expectedHeaders) {
+            $spreadsheet = IOFactory::load(public_path('ejemplos/'.$filename));
+
+            try {
+                $lastColumn = Coordinate::stringFromColumnIndex(
+                    count($expectedHeaders),
+                );
+                $headers = $spreadsheet->getActiveSheet()
+                    ->rangeToArray('A1:'.$lastColumn.'1', null, true, true, false)[0];
+            } finally {
+                $spreadsheet->disconnectWorksheets();
+            }
+
+            $this->assertSame($expectedHeaders, $headers, $filename);
+        }
     }
 
     public function test_catalog_history_is_collapsible_and_paginates_five_versions(): void
@@ -236,9 +277,9 @@ class CatalogoExcelControllerTest extends TestCase
         $this->actingAs($administrator)
             ->post(route('admin.catalogos-excel.store'), [
                 'archivo_plazas' => $this->excelFile('plazas-docentes.xlsx', $this->plazaRows('SHARED-001')),
-                'archivo_salarios' => $this->excelFile('salarios-docentes.xlsx', $this->salaryRows('SHARED-001', '24500.50')),
+                'archivo_salarios' => $this->excelFile('salarios-docentes.xlsx', $this->salaryRows('SHARED-001', '24500.50', 'DIA-DOC-SHARED-001')),
                 'archivo_plazas_no_docentes' => $this->excelFile('plazas-no-docentes.xlsx', $this->nonTeachingPlazaRows('SHARED-001')),
-                'archivo_salarios_no_docentes' => $this->excelFile('salarios-no-docentes.xlsx', $this->salaryRows('SHARED-001', '18000.00')),
+                'archivo_salarios_no_docentes' => $this->excelFile('salarios-no-docentes.xlsx', $this->nonTeachingSalaryRows('SHARED-001', '18000.00', 'DIA-ND-SHARED-001')),
             ])
             ->assertRedirect(route('admin.catalogos-excel.index'));
 
@@ -284,10 +325,12 @@ class CatalogoExcelControllerTest extends TestCase
         $rows[1][$columns['TipoAlternativa']] = '0';
 
         $oneAlternative = $this->nonTeachingPlazaRows('ND-ONE')[1];
+        $oneAlternative[$columns['ID']] = '2';
         $oneAlternative[$columns['AlternativaI']] = 'Entregar una propuesta administrativa';
         $oneAlternative[$columns['TipoAlternativa']] = '1';
 
         $twoAlternatives = $this->nonTeachingPlazaRows('ND-TWO')[1];
+        $twoAlternatives[$columns['ID']] = '3';
         $twoAlternatives[$columns['AlternativaI']] = 'Entregar una propuesta administrativa';
         $twoAlternatives[$columns['alternativaII']] = 'Presentar una evaluación';
         $twoAlternatives[$columns['TipoAlternativa']] = '1,2';
@@ -552,6 +595,7 @@ class CatalogoExcelControllerTest extends TestCase
         $rows = $this->plazaRows('PR-001');
         $columns = array_flip($rows[0]);
         $secondRow = $this->plazaRows('PR-002')[1];
+        $secondRow[$columns['ID']] = '2';
         $secondRow[$columns['DIAGONALES']] = $rows[1][$columns['DIAGONALES']];
         $rows[] = $secondRow;
 
@@ -595,8 +639,8 @@ class CatalogoExcelControllerTest extends TestCase
         ]);
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $invalidSalaryRows = [
-            ['CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
-            ['PR-003', 'no es un importe'],
+            ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
+            ['1', 'DIA-PR-003', 'PR-003', 'no es un importe'],
         ];
 
         $response = $this->actingAs($administrator)
@@ -647,6 +691,7 @@ class CatalogoExcelControllerTest extends TestCase
         $teachingColumns = array_flip($teachingRows[0]);
         $secondTeachingRow = $teachingRows[1];
         $secondTeachingRow[$teachingColumns['NOMBRE']] = 'Beatriz López Ruiz';
+        $secondTeachingRow[$teachingColumns['ID']] = '2';
         $secondTeachingRow[$teachingColumns['RFC']] = 'BELA001231XYZ';
         $secondTeachingRow[$teachingColumns['CURP']] = 'BELA001231MDFXXX02';
         $secondTeachingRow[$teachingColumns['DIAGONALES']] = 'DIA-DOC-SHARED-001-02';
@@ -656,6 +701,7 @@ class CatalogoExcelControllerTest extends TestCase
         $nonTeachingColumns = array_flip($nonTeachingRows[0]);
         $secondNonTeachingRow = $nonTeachingRows[1];
         $secondNonTeachingRow[$nonTeachingColumns['NOMBRE']] = 'Beatriz López Ruiz';
+        $secondNonTeachingRow[$nonTeachingColumns['ID']] = '2';
         $secondNonTeachingRow[$nonTeachingColumns['RFC']] = 'BELA001231XYZ';
         $secondNonTeachingRow[$nonTeachingColumns['CURP']] = 'BELA001231MDFXXX02';
         $secondNonTeachingRow[$nonTeachingColumns['DIAGONALES']] = 'DIA-ND-SHARED-001-02';
@@ -685,14 +731,14 @@ class CatalogoExcelControllerTest extends TestCase
     {
         Storage::fake('local');
         $teachingSalaryRows = [
-            ['CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
-            ['SHARED-SALARY-001', '24500.50'],
-            ['SHARED-SALARY-001', '25000.00'],
+            ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
+            ['1', 'DIA-DOC-SHARED-001-01', 'SHARED-SALARY-001', '24500.50'],
+            ['2', 'DIA-DOC-SHARED-001-02', 'SHARED-SALARY-001', '25000.00'],
         ];
         $nonTeachingSalaryRows = [
-            ['CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
-            ['SHARED-SALARY-001', '18000.00'],
-            ['SHARED-SALARY-001', '18500.00'],
+            ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL', 'DESPENSA MENSUAL'],
+            ['1', 'DIA-ND-SHARED-001-01', 'SHARED-SALARY-001', '18000.00', '1200.00'],
+            ['2', 'DIA-ND-SHARED-001-02', 'SHARED-SALARY-001', '18500.00', '1500.00'],
         ];
 
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
@@ -709,13 +755,86 @@ class CatalogoExcelControllerTest extends TestCase
         $this->assertDatabaseHas('catalogo_salarios', [
             'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
             'clave_presupuestal' => 'SHARED-SALARY-001',
+            'diagonal' => 'DIA-DOC-SHARED-001-02',
             'sueldo_mensual' => '25000.00',
         ]);
         $this->assertDatabaseHas('catalogo_salarios', [
             'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
             'clave_presupuestal' => 'SHARED-SALARY-001',
+            'diagonal' => 'DIA-ND-SHARED-001-02',
             'sueldo_mensual' => '18500.00',
+            'despensa_mensual' => '1500.00',
         ]);
+    }
+
+    public function test_salary_import_rejects_repeated_diagonals_even_when_budget_keys_differ(): void
+    {
+        Storage::fake('local');
+        $rows = [
+            ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
+            ['1', 'DIA-DUPLICATED', 'SALARY-KEY-001', '24500.00'],
+            ['2', 'DIA-DUPLICATED', 'SALARY-KEY-002', '25000.00'],
+        ];
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->from(route('admin.catalogos-excel.index'))
+            ->post(route('admin.catalogos-excel.store'), [
+                'archivo_salarios' => $this->excelFile('salarios-diagonal-duplicada.xlsx', $rows),
+            ])
+            ->assertRedirect(route('admin.catalogos-excel.index'))
+            ->assertSessionHasErrors('archivo_salarios');
+
+        $this->assertDatabaseCount('catalogo_salarios', 0);
+    }
+
+    public function test_non_teaching_salary_lookup_uses_diagonal_for_duplicate_budget_keys(): void
+    {
+        Storage::fake('local');
+        $plazaRows = $this->nonTeachingPlazaRows('ND-SHARED-001');
+        $plazaColumns = array_flip($plazaRows[0]);
+        $secondPlaza = $plazaRows[1];
+        $secondPlaza[$plazaColumns['ID']] = '2';
+        $secondPlaza[$plazaColumns['DIAGONALES']] = 'DIA-ND-SHARED-001-02';
+        $secondPlaza[$plazaColumns['NOMBRE']] = 'Beatriz López Ruiz';
+        $secondPlaza[$plazaColumns['RFC']] = 'BELA001231XYZ';
+        $secondPlaza[$plazaColumns['CURP']] = 'BELA001231MDFXXX02';
+        $plazaRows[] = $secondPlaza;
+        $salaryRows = [
+            ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL', 'DESPENSA MENSUAL'],
+            ['1', 'DIA-ND-ND-SHARED-001', 'ND-SHARED-001', '18000.00', '1200.00'],
+            ['2', 'DIA-ND-SHARED-001-02', 'ND-SHARED-001', '18500.00', '1500.00'],
+        ];
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->post(route('admin.catalogos-excel.store'), [
+                'archivo_plazas_no_docentes' => $this->excelFile('plazas-nd-diagonal.xlsx', $plazaRows),
+                'archivo_salarios_no_docentes' => $this->excelFile('salarios-nd-diagonal.xlsx', $salaryRows),
+            ])
+            ->assertRedirect(route('admin.catalogos-excel.index'))
+            ->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('catalogo_plazas', [
+            'diagonal' => 'DIA-ND-ND-SHARED-001',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+        ]);
+
+        $this->getJson(route('admin.catalogos-excel.plazas.diagonal.lookup', [
+            'diagonal' => 'DIA-ND-ND-SHARED-001',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.clave_presupuestal', 'ND-SHARED-001')
+            ->assertJsonPath('data.salario', '18000.00')
+            ->assertJsonPath('data.despensa_mensual', '1200.00');
+
+        $this->getJson(route('admin.catalogos-excel.plazas.diagonal.lookup', [
+            'diagonal' => 'DIA-ND-SHARED-001-02',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.clave_presupuestal', 'ND-SHARED-001')
+            ->assertJsonPath('data.salario', '18500.00')
+            ->assertJsonPath('data.despensa_mensual', '1500.00');
     }
 
     public function test_import_rejects_a_diagonal_reused_between_personnel_catalogs(): void
@@ -817,7 +936,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_catalog_lookup_returns_canonical_plaza_and_salary_values(): void
     {
         CatalogoPlaza::query()->create([
-            'clave_presupuestal' => 'PR-001',
+            'clave_presupuestal' => 'PR-E3617-001',
             'ur' => 'ITM',
             'categoria' => 'Profesor Asociado',
             'descripcion_plaza' => 'Profesor de matemáticas',
@@ -834,17 +953,17 @@ class CatalogoExcelControllerTest extends TestCase
             'tipo_alternativa' => '1,2',
         ]);
         CatalogoSalario::query()->create([
-            'clave_presupuestal' => 'PR-001',
+            'clave_presupuestal' => 'PR-E3617-001',
             'sueldo_mensual' => '24500.50',
         ]);
 
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_HR]))
-            ->getJson(route('admin.catalogos-excel.plazas.lookup', 'pr-001'));
+            ->getJson(route('admin.catalogos-excel.plazas.lookup', 'pr-e3617-001'));
 
         $response->assertOk()
             ->assertExactJson([
                 'data' => [
-                    'clave_presupuestal' => 'PR-001',
+                    'clave_presupuestal' => 'PR-E3617-001',
                     'diagonal' => null,
                     'nombre' => null,
                     'has_employee_data' => false,
@@ -883,6 +1002,56 @@ class CatalogoExcelControllerTest extends TestCase
 
         $response->assertNotFound()
             ->assertJsonPath('message', 'No se encontró esa clave presupuestal en el catálogo vigente.');
+    }
+
+    public function test_teacher_lookups_reject_catalog_entries_without_supported_position_codes(): void
+    {
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => 'DOC-E9999-001',
+            'diagonal' => 'DIA-UNSUPPORTED',
+        ]);
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => 'DOC-E9999-E3617-002',
+            'diagonal' => 'DIA-SUPPORTED',
+        ]);
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($administrator)
+            ->getJson(route('admin.catalogos-excel.plazas.lookup', [
+                'clave' => 'DOC-E9999-001',
+                'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            ]))
+            ->assertNotFound()
+            ->assertJsonPath(
+                'message',
+                'La clave presupuestal no identifica una plaza docente válida del catálogo vigente.',
+            );
+
+        $this->getJson(route('admin.catalogos-excel.plazas.diagonal.lookup', [
+            'diagonal' => 'DIA-UNSUPPORTED',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+        ]))
+            ->assertNotFound()
+            ->assertJsonPath(
+                'message',
+                'La diagonal corresponde a una clave que no identifica una plaza docente válida del catálogo vigente.',
+            );
+
+        $this->getJson(route('admin.catalogos-excel.plazas.lookup', [
+            'clave' => 'DOC-E9999-E3617-002',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.clave_presupuestal', 'DOC-E9999-E3617-002');
+
+        $this->getJson(route('admin.catalogos-excel.plazas.diagonal.lookup', [
+            'diagonal' => 'DIA-SUPPORTED',
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+        ]))
+            ->assertOk()
+            ->assertJsonPath('data.clave_presupuestal', 'DOC-E9999-E3617-002');
     }
 
     public function test_catalog_lookup_uses_the_selected_personnel_catalog(): void
@@ -1030,6 +1199,30 @@ class CatalogoExcelControllerTest extends TestCase
             ->assertJsonPath('data.0.clave_presupuestal', 'SHARED-E3617-001');
     }
 
+    public function test_teaching_diagonal_suggestions_exclude_unsupported_position_codes(): void
+    {
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => 'DOC-E9999-001',
+            'diagonal' => 'DIA-UNSUPPORTED',
+        ]);
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => 'DOC-E9999-E3617-002',
+            'diagonal' => 'DIA-SUPPORTED',
+        ]);
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+            ->getJson(route('admin.catalogos-excel.plazas.diagonal.suggestions', [
+                'q' => 'DIA-',
+                'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            ]))
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.diagonal', 'DIA-SUPPORTED')
+            ->assertJsonPath('data.0.clave_presupuestal', 'DOC-E9999-E3617-002');
+    }
+
     public function test_deleting_a_current_excel_removes_only_its_live_catalog_rows_and_file(): void
     {
         Storage::fake('local');
@@ -1043,7 +1236,14 @@ class CatalogoExcelControllerTest extends TestCase
             'clave_presupuestal' => 'DOC-001',
         ]);
 
-        $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $managementPage = $this->actingAs($administrator)
+            ->get(route('admin.catalogos-excel.index'));
+
+        $managementPage->assertOk();
+        $this->assertSame(5, substr_count((string) $managementPage->getContent(), 'data-async-page-update'));
+
+        $this->actingAs($administrator)
             ->delete(route('admin.catalogos-excel.destroy', $currentFile))
             ->assertRedirect(route('admin.catalogos-excel.index'))
             ->assertSessionHas('status', 'Se eliminó la versión y se retiraron sus datos vigentes del catálogo.');
@@ -1275,6 +1475,7 @@ class CatalogoExcelControllerTest extends TestCase
     ): array {
         return [
             [
+                'ID',
                 'UR',
                 'CLAVE PRESUPUESTAL',
                 'DIAGONALES',
@@ -1300,6 +1501,7 @@ class CatalogoExcelControllerTest extends TestCase
                 'CURP',
             ],
             [
+                '1',
                 'ITM',
                 $key,
                 'DIA-DOC-'.$key,
@@ -1330,11 +1532,29 @@ class CatalogoExcelControllerTest extends TestCase
     /**
      * @return list<list<string>>
      */
-    private function salaryRows(string $key = 'PR-001', string $salary = '24500.50'): array
-    {
+    private function salaryRows(
+        string $key = 'PR-001',
+        string $salary = '24500.50',
+        string $diagonal = 'DIA-DOC-PR-001',
+    ): array {
         return [
-            ['CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
-            [$key, $salary],
+            ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
+            ['1', $diagonal, $key, $salary],
+        ];
+    }
+
+    /**
+     * @return list<list<string>>
+     */
+    private function nonTeachingSalaryRows(
+        string $key = 'ND-001',
+        string $salary = '18000.00',
+        string $diagonal = 'DIA-ND-ND-001',
+        string $despensa = '1200.00',
+    ): array {
+        return [
+            ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL', 'DESPENSA MENSUAL'],
+            ['1', $diagonal, $key, $salary, $despensa],
         ];
     }
 
@@ -1345,6 +1565,7 @@ class CatalogoExcelControllerTest extends TestCase
     {
         return [
             [
+                'ID',
                 'UR',
                 'CLAVE PRESUPUESTAL',
                 'DIAGONALES',
@@ -1370,6 +1591,7 @@ class CatalogoExcelControllerTest extends TestCase
                 'CURP',
             ],
             [
+                '1',
                 'ITM-ND',
                 $key,
                 'DIA-ND-'.$key,
@@ -1416,7 +1638,9 @@ class CatalogoExcelControllerTest extends TestCase
     {
         $rows = $type === CatalogoExcel::TYPE_POSITIONS
             ? $this->plazaRows()
-            : $this->salaryRows();
+            : ($type === CatalogoExcel::TYPE_NON_TEACHING_SALARIES
+                ? $this->nonTeachingSalaryRows()
+                : $this->salaryRows());
         $file = $this->excelFile($filename, $rows);
         $path = $file->storeAs('catalogos-excel/'.$type, $filename, 'local');
 

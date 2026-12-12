@@ -224,7 +224,7 @@
                             Puedes presentarla hasta el {{ $inconformidadDeadline->format('d/m/Y') }}, dentro de los 10 días naturales posteriores a la notificación del dictamen preliminar del segundo filtro.
                         </p>
                     <form action="{{ route('postulaciones.inconformidades.store', $postulacion) }}" method="POST"
-                        enctype="multipart/form-data" class="mt-4 space-y-4">
+                        enctype="multipart/form-data" data-async-page-update class="mt-4 space-y-4">
                         @csrf
                         <label class="block text-sm font-medium text-violet-950">
                             Motivo de inconformidad

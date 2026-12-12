@@ -9,7 +9,7 @@
         <p class="mt-2 text-sm text-gray-600">{{ $postulacion->convocatoria->titulo }}</p>
         <p class="mt-2 text-sm text-gray-600">Puedes reemplazar cualquier PDF o actualizar la información adicional. Los archivos actuales se conservan si no los reemplazas.</p>
 
-        <form action="{{ route('postulaciones.update', $postulacion) }}" method="POST" enctype="multipart/form-data" class="mt-6 space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+        <form action="{{ route('postulaciones.update', $postulacion) }}" method="POST" enctype="multipart/form-data" data-async-page-update class="mt-6 space-y-5 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
             @csrf
             @method('PATCH')
 

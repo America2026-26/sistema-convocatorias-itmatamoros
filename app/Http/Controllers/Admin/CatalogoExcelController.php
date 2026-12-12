@@ -8,6 +8,7 @@ use App\Models\CatalogoExcel;
 use App\Models\CatalogoExcelTipo;
 use App\Models\CatalogoPlaza;
 use App\Models\CatalogoSalario;
+use App\Models\Convocatoria;
 use App\Services\CatalogoExcelExporter;
 use App\Services\CatalogoExcelImporter;
 use App\Services\TeachingPlazaAvailability;
@@ -422,8 +423,11 @@ class CatalogoExcelController extends Controller
         ]);
     }
 
-    public function lookup(Request $request, string $clave): JsonResponse
-    {
+    public function lookup(
+        Request $request,
+        string $clave,
+        TeachingPlazaAvailability $plazaAvailability,
+    ): JsonResponse {
         $validated = $request->validate([
             'tipo_personal' => ['nullable', Rule::in([
                 CatalogoPlaza::PERSONNEL_TEACHING,
@@ -442,13 +446,25 @@ class CatalogoExcelController extends Controller
             ], 404);
         }
 
+        if (
+            $personnelType === CatalogoPlaza::PERSONNEL_TEACHING
+            && $plazaAvailability->positionCodeFromBudgetKey($plaza->clave_presupuestal) === null
+        ) {
+            return response()->json([
+                'message' => 'La clave presupuestal no identifica una plaza docente válida del catálogo vigente.',
+            ], 404);
+        }
+
         return response()->json([
             'data' => $this->plazaCatalogValues($plaza, $personnelType),
         ]);
     }
 
-    public function lookupByDiagonal(Request $request, string $diagonal): JsonResponse
-    {
+    public function lookupByDiagonal(
+        Request $request,
+        string $diagonal,
+        TeachingPlazaAvailability $plazaAvailability,
+    ): JsonResponse {
         $validated = $request->validate([
             'tipo_personal' => ['nullable', Rule::in([
                 CatalogoPlaza::PERSONNEL_TEACHING,
@@ -467,6 +483,15 @@ class CatalogoExcelController extends Controller
             ], 404);
         }
 
+        if (
+            $personnelType === CatalogoPlaza::PERSONNEL_TEACHING
+            && $plazaAvailability->positionCodeFromBudgetKey($plaza->clave_presupuestal) === null
+        ) {
+            return response()->json([
+                'message' => 'La diagonal corresponde a una clave que no identifica una plaza docente válida del catálogo vigente.',
+            ], 404);
+        }
+
         return response()->json([
             'data' => $this->plazaCatalogValues($plaza, $personnelType),
         ]);
@@ -480,7 +505,17 @@ class CatalogoExcelController extends Controller
         $salary = CatalogoSalario::query()
             ->where('tipo_personal', $personnelType)
             ->where('clave_presupuestal', $plaza->clave_presupuestal)
-            ->value('sueldo_mensual');
+            ->where('diagonal', $plaza->diagonal)
+            ->first();
+
+        if ($salary === null) {
+            $salary = CatalogoSalario::query()
+                ->where('tipo_personal', $personnelType)
+                ->where('clave_presupuestal', $plaza->clave_presupuestal)
+                ->whereNull('diagonal')
+                ->first();
+        }
+
         $employeeName = is_string($plaza->nombre) ? trim($plaza->nombre) : '';
         $hasEmployeeData = $employeeName !== ''
             || (is_string($plaza->rfc) && trim($plaza->rfc) !== '')
@@ -514,7 +549,10 @@ class CatalogoExcelController extends Controller
             'alternativa2' => $plaza->alternativa_ii,
             'alternativa' => $plaza->alternativa,
             'tipo_alternativa' => $plaza->tipo_alternativa,
-            'salario' => $salary,
+            'salario' => $salary?->sueldo_mensual,
+            ...($personnelType === CatalogoPlaza::PERSONNEL_NON_TEACHING
+                ? ['despensa_mensual' => $salary?->despensa_mensual]
+                : []),
         ];
     }
 
@@ -602,9 +640,19 @@ class CatalogoExcelController extends Controller
         $personnelType = $validated['tipo_personal'] ?? CatalogoPlaza::PERSONNEL_TEACHING;
         $searchTerm = $validated['q'] ?? null;
         $unavailableDiagonals = $plazaAvailability->unavailableDiagonals($personnelType);
+        $supportedPositionCodes = array_keys(Convocatoria::TEACHING_POSITIONS);
         $plazas = CatalogoPlaza::query()
             ->where('tipo_personal', $personnelType)
             ->whereNotNull('diagonal')
+            ->when($personnelType === CatalogoPlaza::PERSONNEL_TEACHING, function ($query) use ($supportedPositionCodes): void {
+                $query->where(function ($query) use ($supportedPositionCodes): void {
+                    $query->where('clave_presupuestal', 'like', '%'.$supportedPositionCodes[0].'%');
+
+                    foreach (array_slice($supportedPositionCodes, 1) as $code) {
+                        $query->orWhere('clave_presupuestal', 'like', '%'.$code.'%');
+                    }
+                });
+            })
             ->when(
                 $unavailableDiagonals !== [],
                 fn ($query) => $query->whereNotIn('diagonal', $unavailableDiagonals),
@@ -659,7 +707,7 @@ class CatalogoExcelController extends Controller
     }
 
     /**
-     * @param  list<array{clave_presupuestal: string, sueldo_mensual: string}>  $rows
+     * @param  list<array{diagonal: string, clave_presupuestal: string, sueldo_mensual: string, despensa_mensual?: ?string}>  $rows
      */
     private function replaceSalaryCatalog(array $rows, string $personnelType): void
     {

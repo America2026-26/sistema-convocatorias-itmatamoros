@@ -41,6 +41,7 @@
                     </div>
                 @endif
 
+                <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">1. Datos personales</h2>
                 <div>
                     <label for="nombre" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Nombre(s)</label>
                     <input id="nombre" type="text" name="nombre" value="{{ old('nombre') }}" maxlength="100" required
@@ -71,6 +72,7 @@
                     </select>
                 </div>
 
+                <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">2. Identificación oficial</h2>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                         <label for="curp" class="block text-xs font-semibold text-gray-700 uppercase mb-1">CURP</label>
@@ -84,6 +86,7 @@
                     </div>
                 </div>
 
+                <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">3. Perfil de aspiración</h2>
                 <div>
                     <label for="tipo_usuario" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Tipo de Perfil</label>
                     <select id="tipo_usuario" name="tipo_usuario" data-applicant-type required class="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-rose-900 focus:outline-none">
@@ -105,6 +108,7 @@
                     @enderror
                 </div>
 
+                <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">4. Acceso a la plataforma</h2>
                 <div>
                     <label for="email" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Correo Electrónico</label>
                     <input id="email" type="email" name="email" value="{{ old('email') }}" required autocomplete="email" placeholder="correo@ejemplo.com"

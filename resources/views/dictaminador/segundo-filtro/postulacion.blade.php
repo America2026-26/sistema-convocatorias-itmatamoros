@@ -61,7 +61,7 @@
                             Consultar PDF del dictamen preliminar
                         </a>
                     @endif
-                    <form action="{{ route('dictaminador.segundo-filtro.definitive-result', $postulacion) }}" method="POST" enctype="multipart/form-data" class="mt-4 space-y-4">
+                    <form action="{{ route('dictaminador.segundo-filtro.definitive-result', $postulacion) }}" method="POST" enctype="multipart/form-data" data-async-page-update class="mt-4 space-y-4">
                         @csrf
                         @method('PATCH')
                         <label class="block text-sm font-medium text-gray-700">
@@ -79,7 +79,7 @@
                 <h2 class="font-bold text-gray-900">Registrar dictamen de la Comisión</h2>
                 <p class="mt-1 text-sm text-gray-600">Si la persona resulta beneficiada, registra el dictamen definitivo, sujeto a verificación administrativa ante el TecNM. Si no resulta beneficiada, registra el dictamen preliminar no favorable; podrá presentar una inconformidad ante la Comisión dentro de los 10 días naturales posteriores a la notificación. El número de personas beneficiadas no puede exceder las plazas disponibles. Adjunta el PDF oficial correspondiente.</p>
                 <p class="mt-2 text-sm text-amber-800">Si el cupo está lleno, el sistema no sustituirá automáticamente a una persona beneficiada; cualquier decisión de la Comisión debe respetar las plazas disponibles.</p>
-                <form action="{{ route('dictaminador.segundo-filtro.result', $postulacion) }}" method="POST" enctype="multipart/form-data" class="mt-4 space-y-4">
+                <form action="{{ route('dictaminador.segundo-filtro.result', $postulacion) }}" method="POST" enctype="multipart/form-data" data-async-page-update class="mt-4 space-y-4">
                     @csrf
                     @method('PATCH')
                     <label class="block text-sm font-medium text-gray-700">

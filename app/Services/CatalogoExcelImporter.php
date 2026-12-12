@@ -14,6 +14,7 @@ use Throwable;
 class CatalogoExcelImporter
 {
     private const PLAZA_COLUMNS = [
+        'id' => 'id',
         'ur' => 'ur',
         'clave_presupuestal' => 'clave_presupuestal',
         'diagonales' => 'diagonal',
@@ -50,7 +51,9 @@ class CatalogoExcelImporter
             self::PLAZA_COLUMNS,
             ['periodo_de_contratacion'],
             true,
+            'id',
         );
+        $this->validateUniqueExcelIds($rows, 'archivo_plazas');
         $diagonales = [];
 
         return array_map(function (array $row, int $index) use (&$diagonales): array {
@@ -110,7 +113,9 @@ class CatalogoExcelImporter
             self::PLAZA_COLUMNS,
             ['periodo_de_contratacion'],
             true,
+            'id',
         );
+        $this->validateUniqueExcelIds($rows, 'archivo_plazas_no_docentes');
         $diagonales = [];
 
         return array_map(function (array $row, int $index) use (&$diagonales): array {
@@ -216,7 +221,7 @@ class CatalogoExcelImporter
     }
 
     /**
-     * @return list<array{clave_presupuestal: string, sueldo_mensual: string}>
+     * @return list<array{diagonal: string, clave_presupuestal: string, sueldo_mensual: string}>
      */
     public function parseSalarios(UploadedFile $file): array
     {
@@ -224,36 +229,81 @@ class CatalogoExcelImporter
     }
 
     /**
-     * @return list<array{clave_presupuestal: string, sueldo_mensual: string}>
+     * @return list<array{diagonal: string, clave_presupuestal: string, sueldo_mensual: string, despensa_mensual: ?string}>
      */
     public function parseSalariosNoDocentes(UploadedFile $file): array
     {
-        return $this->parseSalaryRows($file, 'archivo_salarios_no_docentes');
+        return $this->parseSalaryRows($file, 'archivo_salarios_no_docentes', true);
     }
 
     /**
-     * @return list<array{clave_presupuestal: string, sueldo_mensual: string}>
+     * @return list<array<string, string|null>>
      */
-    private function parseSalaryRows(UploadedFile $file, string $input): array
+    private function parseSalaryRows(UploadedFile $file, string $input, bool $isNonTeaching = false): array
     {
-        $rows = $this->readRows($file, $input, [
+        $columns = [
+            'id' => 'id',
+            'diagonal' => 'diagonal',
             'clave_presupuestal' => 'clave_presupuestal',
             'sueldo_mensual' => 'sueldo_mensual',
-        ], [], true);
+        ];
+        if ($isNonTeaching) {
+            $columns['despensa_mensual'] = 'despensa_mensual';
+        }
+        $rows = $this->readRows($file, $input, $columns, [], true, 'id');
+        $this->validateUniqueExcelIds($rows, $input);
+        $diagonales = [];
 
-        return array_map(function (array $row, int $index) use ($input): array {
+        return array_map(function (array $row, int $index) use ($input, $isNonTeaching, &$diagonales): array {
+            $rowNumber = $index + 2;
+            $diagonal = $this->normalizeKey($row['diagonal'] ?? '');
+
+            if ($diagonal === '') {
+                throw ValidationException::withMessages([
+                    $input => 'La fila '.$rowNumber.' no contiene DIAGONAL.',
+                ]);
+            }
+
+            if (isset($diagonales[$diagonal])) {
+                throw ValidationException::withMessages([
+                    $input => 'La diagonal '.$diagonal.' está duplicada en la fila '.$rowNumber.'.',
+                ]);
+            }
+            $diagonales[$diagonal] = true;
+
             $salary = str_replace([',', '$', ' '], '', trim((string) ($row['sueldo_mensual'] ?? '')));
 
             if ($salary === '' || ! is_numeric($salary) || (float) $salary < 0) {
                 throw ValidationException::withMessages([
-                    $input => 'El sueldo mensual de la fila '.($index + 2).' debe ser un importe numérico igual o mayor a cero.',
+                    $input => 'El sueldo mensual de la fila '.$rowNumber.' debe ser un importe numérico igual o mayor a cero.',
                 ]);
             }
 
-            return [
+            $salaryRow = [
+                'diagonal' => $diagonal,
                 'clave_presupuestal' => $this->normalizeKey($row['clave_presupuestal'] ?? ''),
                 'sueldo_mensual' => number_format((float) $salary, 2, '.', ''),
             ];
+
+            if ($isNonTeaching) {
+                $monthlyAllowance = str_replace(
+                    [',', '$', ' '],
+                    '',
+                    trim((string) ($row['despensa_mensual'] ?? '')),
+                );
+
+                if ($monthlyAllowance !== '' && (! is_numeric($monthlyAllowance) || (float) $monthlyAllowance < 0)) {
+                    throw ValidationException::withMessages([
+                        $input => 'La despensa mensual de la fila '.$rowNumber.' debe ser un importe numérico igual o mayor a cero.',
+                    ]);
+                }
+
+                $salaryRow['despensa_mensual'] = $monthlyAllowance === ''
+                    ? null
+                    : number_format((float) $monthlyAllowance, 2, '.', '');
+            }
+
+            return $salaryRow;
         }, $rows, array_keys($rows));
     }
 
@@ -267,6 +317,7 @@ class CatalogoExcelImporter
         array $columns,
         array $optionalHeaders = [],
         bool $allowDuplicateBudgetKeys = false,
+        ?string $firstColumnHeader = null,
     ): array {
         $spreadsheet = null;
 
@@ -285,6 +336,14 @@ class CatalogoExcelImporter
             }
 
             $headers = $sheet->rangeToArray('A1:'.$highestColumn.'1', null, true, false)[0] ?? [];
+            if (
+                $firstColumnHeader !== null
+                && $this->normalizeHeader((string) ($headers[0] ?? '')) !== $firstColumnHeader
+            ) {
+                throw ValidationException::withMessages([
+                    $input => 'La primera columna del Excel debe llamarse '.mb_strtoupper($firstColumnHeader).'.',
+                ]);
+            }
             $columnIndexes = [];
 
             foreach ($headers as $index => $header) {
@@ -380,6 +439,33 @@ class CatalogoExcelImporter
             if ($spreadsheet instanceof Spreadsheet) {
                 $spreadsheet->disconnectWorksheets();
             }
+        }
+    }
+
+    /**
+     * @param  list<array<string, string>>  $rows
+     */
+    private function validateUniqueExcelIds(array $rows, string $input): void
+    {
+        $ids = [];
+
+        foreach ($rows as $index => $row) {
+            $id = trim($row['id'] ?? '');
+
+            if (preg_match('/^\d+$/', $id) !== 1 || (int) $id < 1) {
+                throw ValidationException::withMessages([
+                    $input => 'El ID de la fila '.($index + 2).' debe ser un entero positivo.',
+                ]);
+            }
+
+            $normalizedId = (string) (int) $id;
+            if (isset($ids[$normalizedId])) {
+                throw ValidationException::withMessages([
+                    $input => 'El ID '.$id.' está duplicado en la fila '.($index + 2).'.',
+                ]);
+            }
+
+            $ids[$normalizedId] = true;
         }
     }
 

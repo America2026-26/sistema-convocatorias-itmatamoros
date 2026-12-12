@@ -7,7 +7,10 @@ use App\Models\ConvocatoriaPlantilla;
 use App\Models\Postulacion;
 use App\Models\User;
 use App\Services\ConvocatoriaDocxPdfGenerator;
+use App\Services\LibreOfficeDocxPdfConverter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpWord\IOFactory as WordIOFactory;
 use PhpOffice\PhpWord\PhpWord;
@@ -270,7 +273,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
                 'Departamento Académico',
                 'Cumplir el artículo 25.',
                 'Maestría en matemáticas.',
-                'Del 29 de noviembre de 2026 al 28 de enero de 2027',
+                'Del 29 de noviembre de 2026 al 27 de enero de 2027',
                 'Del 1 de diciembre de 2026 al 15 de diciembre de 2026',
             ] as $value) {
                 $this->assertStringContainsString($value, $documentText);
@@ -460,6 +463,9 @@ class ConvocatoriaPublicControllerTest extends TestCase
     ): void {
         $this->travelTo('2026-11-29 12:00:00');
         Storage::fake('local');
+        $templateType = $tipoPersonal === 'No docente'
+            ? ConvocatoriaPlantilla::TYPE_NON_TEACHING
+            : ConvocatoriaPlantilla::TYPE_CLOSED;
         $templatePath = 'convocatoria-plantillas/cerrada-variables.docx';
         Storage::disk('local')->put($templatePath, $this->createTaggedTemplateDocx([
             '${tipo_personal} | ${localidad_instituto} | ${clave_presupuestal} | ${descripcion_plaza}',
@@ -467,11 +473,11 @@ class ConvocatoriaPublicControllerTest extends TestCase
             '${fecha_fin_vigencia} | ${fecha_inicio} | ${fecha_fin} | ${fecha_limite_dictamenes}',
         ]));
         ConvocatoriaPlantilla::query()
-            ->where('tipo_concurso', ConvocatoriaPlantilla::TYPE_CLOSED)
+            ->where('tipo_concurso', $templateType)
             ->where('es_actual', true)
             ->update(['es_actual' => false]);
         ConvocatoriaPlantilla::query()->create([
-            'tipo_concurso' => ConvocatoriaPlantilla::TYPE_CLOSED,
+            'tipo_concurso' => $templateType,
             'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
             'archivo_nombre' => 'Convocatoria_Cerrada.docx',
             'archivo_path' => $templatePath,
@@ -563,25 +569,21 @@ class ConvocatoriaPublicControllerTest extends TestCase
             $this->get(route('convocatorias.show', $convocatoria))->assertNotFound();
             $this->get(route('convocatorias.pdf', $convocatoria))->assertNotFound();
         }
+
+        $openNonTeachingConvocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Abierta',
+        ]);
+
+        $this->get(route('convocatorias.show', $openNonTeachingConvocatoria))->assertNotFound();
+        $this->get(route('convocatorias.pdf', $openNonTeachingConvocatoria))->assertNotFound();
     }
 
     public function test_non_teaching_docx_leaves_unselected_alternative_variables_blank(): void
     {
         Storage::fake('local');
-        $templatePath = 'convocatoria-plantillas/abierta-no-docente-alternativas.docx';
-        Storage::disk('local')->put($templatePath, $this->createTaggedTemplateDocx([
+        $this->publishTaggedTemplate(ConvocatoriaPlantilla::TYPE_NON_TEACHING, 'abierta-no-docente-alternativas.docx', [
             '${instituto} | ${alternativa1} | ${alternativa2}',
-        ]));
-        ConvocatoriaPlantilla::query()
-            ->where('tipo_concurso', ConvocatoriaPlantilla::TYPE_OPEN)
-            ->where('es_actual', true)
-            ->update(['es_actual' => false]);
-        ConvocatoriaPlantilla::query()->create([
-            'tipo_concurso' => ConvocatoriaPlantilla::TYPE_OPEN,
-            'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
-            'archivo_nombre' => 'Convocatoria_Abierta_No_Docente.docx',
-            'archivo_path' => $templatePath,
-            'es_actual' => true,
         ]);
         $convocatoria = $this->createConvocatoria([
             'tipo_personal' => 'No docente',
@@ -600,8 +602,91 @@ class ConvocatoriaPublicControllerTest extends TestCase
         $this->assertStringNotContainsString('No aplica.', $filledDocx);
     }
 
-    public function test_open_non_docente_convocatoria_uses_the_uploaded_open_docx_template(): void
+    public function test_tagged_docx_uses_inclusive_sixty_day_deadline_when_missing(): void
     {
+        Storage::fake('local');
+        $this->publishTaggedTemplate(ConvocatoriaPlantilla::TYPE_NON_TEACHING, 'deadline-no-docente.docx', [
+            '${fecha_limite_dictamenes}',
+        ]);
+        $convocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'fecha_publicacion' => '2026-09-14',
+            'fecha_inicio' => '2026-09-14',
+            'fecha_fin' => '2026-09-28',
+            'detalles_especificos' => ['fecha_emision' => '2026-09-14'],
+        ]);
+
+        $filledDocx = $this->createFilledDocxText($convocatoria);
+
+        $this->assertStringContainsString('12 de noviembre de 2026', $filledDocx);
+    }
+
+    public function test_non_teaching_docx_fills_allowance_and_the_new_schedule_variables(): void
+    {
+        Storage::fake('local');
+        $this->publishTaggedTemplate(ConvocatoriaPlantilla::TYPE_NON_TEACHING, 'cronograma-no-docente.docx', [
+            '${clave_o_grupo} | ${jornada} | ${diagonal} | ${descripcion_plaza} | ${categoria_nivel}',
+            '${salario} | ${despensa_mensual}',
+            '${fecha_inicio} | ${fecha_fin} | ${hora_inicio_m} | ${hora_fin_m} | ${hora_inicio_v} | ${hora_fin_v}',
+            '${dia_desierto} | ${fecha_inicio_dit} | ${fecha_fin_dit} | ${fecha_resultados_pre}',
+            '${fecha_inconformidad} | ${hora_inicio_in} | ${hora_fin_in} | ${fecha_dictamen_def}',
+        ]);
+        $convocatoria = $this->createConvocatoria([
+            'tipo_personal' => 'No docente',
+            'tipo_concurso' => 'Abierta',
+            'fecha_publicacion' => '2026-12-01',
+            'fecha_inicio' => '2026-12-01',
+            'fecha_fin' => '2026-12-15',
+            'categoria_nivel' => 'Nivel 15',
+            'salario' => '16333.60',
+            'detalles_especificos' => [
+                'fecha_emision' => '2026-12-01',
+                'clave_presupuestal' => 'ND-001',
+                'grupo_puesto' => 'Analista',
+                'jornada' => '00.0',
+                'diagonal' => 'DIA-ND-001',
+                'descripcion_plaza' => 'Analista técnico especializado',
+                'categoria_nivel' => 'Nivel 15',
+                'despensa_mensual' => '1518.54',
+                'hora_inicio_m' => '12:00',
+                'hora_fin_m' => '13:00',
+                'hora_inicio_v' => '17:00',
+                'hora_fin_v' => '19:00',
+                'dia_desierto' => '2026-12-16',
+                'fecha_inicio_dit' => '2026-12-16',
+                'fecha_fin_dit' => '2027-01-15',
+                'fecha_resultados_pre' => '2027-01-16',
+                'fecha_inconformidad' => '2027-01-16',
+                'hora_inicio_in' => '12:00',
+                'hora_fin_in' => '13:00',
+                'fecha_dictamen_def' => '2027-02-02',
+            ],
+        ]);
+
+        $filledDocx = $this->createFilledDocxText($convocatoria);
+
+        foreach ([
+            'ND-001 | 00.0 | DIA-ND-001 | Analista técnico especializado | Nivel 15',
+            '$16,333.60 | $1,518.54',
+            '1 de diciembre de 2026 | 15 de diciembre de 2026 | 12:00 | 13:00 | 17:00 | 19:00',
+            '16 de diciembre de 2026 | 16 de diciembre de 2026 | 15 de enero de 2027 | 16 de enero de 2027',
+            '16 de enero de 2027 | 12:00 | 13:00 | 2 de febrero de 2027',
+        ] as $value) {
+            $this->assertStringContainsString($value, $filledDocx);
+        }
+    }
+
+    public function test_open_non_docente_convocatoria_uses_the_shared_non_teaching_docx_template(): void
+    {
+        Storage::fake('local');
+        $this->publishTaggedTemplate(ConvocatoriaPlantilla::TYPE_NON_TEACHING, 'convocatoria-no-docente.docx', [
+            'Convocatoria No Docente N° ${numero_convocatoria}',
+            '${clave_presupuestal} | ${descripcion_plaza} | ${salario_mensual} | ${categoria_y_nivel} | ${horas} HORAS',
+            'GRUPO DEL PUESTO | ${grupo_puesto}',
+            'JORNADA Y HORARIO | ${jornada_horario}',
+            '${escolaridad_minima} | ${competencias} | ${periodo_contratacion} | ${adscripcion} | ${requisitos_ingreso}',
+        ]);
+
         $convocatoria = $this->createConvocatoria([
             'tipo_personal' => 'No docente',
             'tipo_concurso' => 'Abierta',
@@ -717,6 +802,11 @@ class ConvocatoriaPublicControllerTest extends TestCase
 
     public function test_open_non_docente_detail_previews_its_pdf_and_shows_the_pdf_download_link(): void
     {
+        Storage::fake('local');
+        $this->publishTaggedTemplate(ConvocatoriaPlantilla::TYPE_NON_TEACHING, 'plantilla-no-docente-detalle.docx', [
+            '${numero_convocatoria} | ${descripcion_plaza}',
+        ]);
+
         $convocatoria = $this->createConvocatoria([
             'tipo_personal' => 'No docente',
             'tipo_concurso' => 'Abierta',
@@ -769,6 +859,92 @@ class ConvocatoriaPublicControllerTest extends TestCase
 
         if (! unlink($pdfPath)) {
             throw new \RuntimeException('No fue posible eliminar el PDF temporal de prueba.');
+        }
+    }
+
+    public function test_pdf_preview_reuses_conversion_until_convocatoria_or_template_changes(): void
+    {
+        Storage::fake('local');
+        $cachePath = storage_path('framework/testing/convocatoria-pdf-cache-'.bin2hex(random_bytes(8)));
+        config(['cache.stores.file.path' => $cachePath]);
+        Cache::purge('file');
+
+        $templatePath = 'convocatoria-plantillas/plantilla-cache-no-docente.docx';
+        $this->publishTaggedTemplate(
+            ConvocatoriaPlantilla::TYPE_NON_TEACHING,
+            basename($templatePath),
+            ['${titulo}'],
+        );
+        $convocatoria = $this->createConvocatoria([
+            'titulo' => 'Convocatoria original',
+            'tipo_personal' => 'No docente',
+        ]);
+        $generatedPdfPaths = [];
+        $responsePdfPaths = [];
+        $conversionCount = 0;
+
+        $this->mock(LibreOfficeDocxPdfConverter::class)
+            ->shouldReceive('convert')
+            ->times(3)
+            ->andReturnUsing(function (string $docxContents) use (&$conversionCount, &$generatedPdfPaths): string {
+                $this->assertNotSame('', $docxContents);
+                $conversionCount++;
+                $pdfPath = tempnam(storage_path('app'), 'convocatoria-cache-test-');
+
+                if ($pdfPath === false) {
+                    throw new \RuntimeException('No fue posible preparar el PDF temporal de prueba.');
+                }
+
+                $generatedPdfPaths[] = $pdfPath;
+                $pdfContents = '%PDF-1.4 '.$conversionCount;
+
+                if (file_put_contents($pdfPath, $pdfContents) !== strlen($pdfContents)) {
+                    throw new \RuntimeException('No fue posible escribir el PDF temporal de prueba.');
+                }
+
+                return $pdfPath;
+            });
+
+        try {
+            $preview = $this->get(route('convocatorias.pdf.preview', $convocatoria))->assertOk();
+            $responsePdfPaths[] = $preview->baseResponse->getFile()->getPathname();
+            $download = $this->get(route('convocatorias.pdf', $convocatoria))
+                ->assertOk()
+                ->assertDownload('convocatoria-'.$convocatoria->id.'.pdf');
+            $responsePdfPaths[] = $download->baseResponse->getFile()->getPathname();
+
+            $this->assertSame(1, $conversionCount);
+            $this->assertSame(
+                file_get_contents($responsePdfPaths[0]),
+                file_get_contents($responsePdfPaths[1]),
+            );
+
+            Storage::disk('local')->put(
+                $templatePath,
+                $this->createTaggedTemplateDocx(['${titulo} (plantilla actualizada)']),
+            );
+            $updatedTemplatePreview = $this->get(route('convocatorias.pdf.preview', $convocatoria))
+                ->assertOk();
+            $responsePdfPaths[] = $updatedTemplatePreview->baseResponse->getFile()->getPathname();
+            $this->assertSame(2, $conversionCount);
+
+            $convocatoria->forceFill(['titulo' => 'Convocatoria modificada'])->save();
+            $updatedConvocatoriaPreview = $this->get(route('convocatorias.pdf.preview', $convocatoria))
+                ->assertOk();
+            $responsePdfPaths[] = $updatedConvocatoriaPreview->baseResponse->getFile()->getPathname();
+            $this->assertSame(3, $conversionCount);
+        } finally {
+            foreach (array_unique([...$generatedPdfPaths, ...$responsePdfPaths]) as $path) {
+                if (is_file($path) && ! unlink($path)) {
+                    throw new \RuntimeException('No fue posible eliminar el PDF temporal de prueba.');
+                }
+            }
+
+            Cache::purge('file');
+
+            if (is_dir($cachePath) && ! File::deleteDirectory($cachePath)) {
+                throw new \RuntimeException('No fue posible limpiar la caché temporal de la prueba.');
+            }
         }
     }
 
@@ -889,6 +1065,26 @@ class ConvocatoriaPublicControllerTest extends TestCase
                 throw new \RuntimeException('No fue posible eliminar la plantilla DOCX temporal de prueba.');
             }
         }
+    }
+
+    /**
+     * @param  list<string>  $paragraphs
+     */
+    private function publishTaggedTemplate(string $type, string $filename, array $paragraphs): void
+    {
+        $path = 'convocatoria-plantillas/'.$filename;
+        Storage::disk('local')->put($path, $this->createTaggedTemplateDocx($paragraphs));
+        ConvocatoriaPlantilla::query()
+            ->where('tipo_concurso', $type)
+            ->where('es_actual', true)
+            ->update(['es_actual' => false]);
+        ConvocatoriaPlantilla::query()->create([
+            'tipo_concurso' => $type,
+            'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
+            'archivo_nombre' => $filename,
+            'archivo_path' => $path,
+            'es_actual' => true,
+        ]);
     }
 
     private function createFilledDocxText(Convocatoria $convocatoria): string

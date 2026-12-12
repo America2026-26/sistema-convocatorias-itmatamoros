@@ -74,7 +74,8 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
                 throw new \RuntimeException('No fue posible eliminar el PDF temporal de prueba.');
             }
 
-            $this->get(route('admin.convocatoria-plantillas.index'))
+            $response = $this->get(route('admin.convocatoria-plantillas.index'));
+            $response
                 ->assertOk()
                 ->assertSee(route('admin.convocatoria-plantillas.pdf', $publishedVersion), false);
         }
@@ -87,11 +88,15 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
         Storage::fake('local');
         $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]));
 
-        $this->get(route('admin.convocatoria-plantillas.index'))
+        $response = $this->get(route('admin.convocatoria-plantillas.index'));
+        $response
             ->assertOk()
             ->assertSee('Historial de plantillas')
             ->assertSee('name="tipo_concurso" value="Abierta"', false)
             ->assertSee('name="tipo_concurso" value="Cerrada"', false)
+            ->assertSee('name="tipo_concurso" value="No docente"', false)
+            ->assertSee('Plantilla de convocatorias No Docente')
+            ->assertSee('todas las convocatorias no docentes, sean abiertas o cerradas')
             ->assertSee('<details data-template-history', false)
             ->assertDontSee('<details data-template-history open', false)
             ->assertSee('Plantilla anterior al historial')
@@ -108,10 +113,21 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             ->assertDontSee('${tipo_plaza}', false)
             ->assertSee('${diagonal}', false)
             ->assertSee('${jornada}', false)
-            ->assertDontSee('${clave_o_grupo}', false)
+            ->assertSee('${clave_o_grupo}', false)
+            ->assertSee('${despensa_mensual}', false)
+            ->assertSee('${dia_desierto}', false)
+            ->assertSee('${fecha_inicio_dit}', false)
+            ->assertSee('${fecha_fin_dit}', false)
+            ->assertSee('${fecha_resultados_pre}', false)
+            ->assertSee('${fecha_inconformidad}', false)
+            ->assertSee('${hora_inicio_in}', false)
+            ->assertSee('${hora_fin_in}', false)
+            ->assertSee('${fecha_dictamen_def}', false)
             ->assertSee('Fecha de publicación o emisión en formato largo.');
 
-        foreach (ConvocatoriaPlantilla::TYPES as $type) {
+        $this->assertSame(3, substr_count((string) $response->getContent(), 'data-async-page-update'));
+
+        foreach ([ConvocatoriaPlantilla::TYPE_OPEN, ConvocatoriaPlantilla::TYPE_CLOSED] as $type) {
             $template = ConvocatoriaPlantilla::query()
                 ->where('tipo_concurso', $type)
                 ->where('origen', ConvocatoriaPlantilla::ORIGIN_SYSTEM)
@@ -119,6 +135,37 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             $this->get(route('admin.convocatoria-plantillas.pdf', $template))
                 ->assertNotFound();
         }
+    }
+
+    public function test_admin_can_publish_a_shared_non_teaching_template_for_open_and_closed_calls(): void
+    {
+        Storage::fake('local');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+
+        $this->actingAs($administrator)
+            ->post(route('admin.convocatoria-plantillas.store'), [
+                'tipo_concurso' => ConvocatoriaPlantilla::TYPE_NON_TEACHING,
+                'documento' => $this->docxFile('convocatoria-no-docente.docx'),
+            ])
+            ->assertRedirect(route('admin.convocatoria-plantillas.index'));
+
+        $template = ConvocatoriaPlantilla::query()
+            ->where('tipo_concurso', ConvocatoriaPlantilla::TYPE_NON_TEACHING)
+            ->where('origen', ConvocatoriaPlantilla::ORIGIN_UPLOAD)
+            ->firstOrFail();
+
+        $this->assertDatabaseHas('convocatoria_plantillas', [
+            'id' => $template->id,
+            'es_actual' => true,
+            'publicado_por' => $administrator->id,
+            'archivo_nombre' => 'convocatoria-no-docente.docx',
+        ]);
+        Storage::disk('local')->assertExists($template->archivo_path);
+
+        $this->get(route('admin.convocatoria-plantillas.index'))
+            ->assertOk()
+            ->assertSee('Convocatoria No Docente')
+            ->assertSee('convocatoria-no-docente.docx');
     }
 
     public function test_uploaded_template_pdf_is_generated_from_the_full_docx_template(): void
@@ -213,6 +260,10 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             ->get();
         $previousVersion = $versions->firstOrFail();
         $activeVersion = $versions->last();
+
+        $managementPage = $this->get(route('admin.convocatoria-plantillas.index'));
+        $managementPage->assertOk();
+        $this->assertSame(5, substr_count((string) $managementPage->getContent(), 'data-async-page-update'));
 
         $this->delete(route('admin.convocatoria-plantillas.destroy', $previousVersion))
             ->assertRedirect(route('admin.convocatoria-plantillas.index'));

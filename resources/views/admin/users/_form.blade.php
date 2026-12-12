@@ -15,6 +15,7 @@
         </div>
     @endif
 
+    <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">1. Datos personales</h2>
     <div>
         <label for="nombre" class="mb-1 block text-xs font-semibold uppercase text-gray-700">Nombre(s)</label>
         <input id="nombre" type="text" name="nombre" value="{{ old('nombre', $user->nombre ?? '') }}" maxlength="100" required
@@ -45,6 +46,7 @@
         </select>
     </div>
 
+    <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">2. Cuenta del sistema y rol</h2>
     <div>
         <label for="email" class="mb-1 block text-xs font-semibold uppercase text-gray-700">Correo Electrónico</label>
         <input id="email" type="email" name="email" value="{{ old('email', $user->email ?? '') }}" maxlength="255" required autocomplete="email" placeholder="correo@ejemplo.com"
@@ -65,7 +67,7 @@
 
     <div data-applicant-fields @if (old('role', $user->role ?? 'usuario') !== 'usuario') hidden @endif class="space-y-5 rounded-xl border border-rose-100 bg-rose-50/30 p-4 sm:p-5">
         <div>
-            <h2 class="text-sm font-bold text-rose-950">Información del perfil de aspirante</h2>
+            <h2 class="text-sm font-bold text-rose-950">3. Perfil de aspirante</h2>
             <p class="mt-1 text-xs leading-5 text-gray-600">Completa los mismos datos solicitados durante el registro de aspirantes.</p>
         </div>
 
@@ -138,6 +140,7 @@
         </div>
     </div>
 
+    <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">4. Credenciales de acceso</h2>
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div data-password-field>
             <label for="password" class="mb-1 block text-xs font-semibold uppercase text-gray-700">

@@ -26,22 +26,22 @@
                 <form action="{{ route('admin.convocatorias.create') }}" method="GET" class="space-y-5">
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div>
-                            <label for="tipo_concurso" class="mb-1 block text-sm font-semibold text-gray-700">Tipo de convocatoria</label>
-                            <select id="tipo_concurso" name="tipo_concurso" required
-                                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
-                                <option value="">Selecciona abierta o cerrada</option>
-                                @foreach (['Abierta', 'Cerrada'] as $type)
-                                    <option value="{{ $type }}" @selected(old('tipo_concurso') === $type)>{{ $type }}</option>
-                                @endforeach
-                            </select>
-                        </div>
-                        <div>
                             <label for="tipo_personal" class="mb-1 block text-sm font-semibold text-gray-700">Tipo de personal</label>
                             <select id="tipo_personal" name="tipo_personal" required
                                 class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
                                 <option value="">Selecciona docente o no docente</option>
                                 @foreach (['Docente', 'No docente'] as $type)
                                     <option value="{{ $type }}" @selected(old('tipo_personal') === $type)>{{ $type }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label for="tipo_concurso" class="mb-1 block text-sm font-semibold text-gray-700">Tipo de convocatoria</label>
+                            <select id="tipo_concurso" name="tipo_concurso" required
+                                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-900">
+                                <option value="">Selecciona abierta o cerrada</option>
+                                @foreach (['Abierta', 'Cerrada'] as $type)
+                                    <option value="{{ $type }}" @selected(old('tipo_concurso') === $type)>{{ $type }}</option>
                                 @endforeach
                             </select>
                         </div>

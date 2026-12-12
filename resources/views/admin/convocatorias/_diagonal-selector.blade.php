@@ -15,6 +15,6 @@
             hidden></div>
     </div>
     <p class="mt-1 text-xs text-gray-500">
-        Al seleccionar una diagonal se cargan los datos de información personal; el salario se consulta por clave presupuestal.
+        Al seleccionar una diagonal se cargan los datos de la plaza. Si la borras o la cambias, también se limpiarán la clave y los datos asociados.
     </p>
 </div>

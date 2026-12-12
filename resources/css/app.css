@@ -394,3 +394,149 @@ body::before {
     border-color: var(--color-red-600);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-red-600) 20%, transparent);
 }
+
+html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 5rem;
+}
+
+@view-transition {
+    navigation: auto;
+}
+
+::view-transition-old(root) {
+    animation: app-view-exit 140ms ease both;
+}
+
+::view-transition-new(root) {
+    animation: app-view-enter 180ms ease both;
+}
+
+@keyframes app-view-exit {
+    to {
+        opacity: 0;
+        transform: translateY(-0.25rem);
+    }
+}
+
+@keyframes app-view-enter {
+    from {
+        opacity: 0;
+        transform: translateY(0.35rem);
+    }
+}
+
+@keyframes app-content-enter {
+    from {
+        opacity: 0.72;
+        transform: translateY(0.25rem);
+    }
+}
+
+.app-content :where(.grid > *) {
+    min-width: 0;
+}
+
+.app-content :where(img, video, iframe, canvas) {
+    max-width: 100%;
+}
+
+.app-content :where(input, select, textarea, button) {
+    max-width: 100%;
+}
+
+.app-content :where(pre, code, td, th) {
+    overflow-wrap: anywhere;
+}
+
+.app-content :where(a, button, input, select, textarea, summary, [role='button']) {
+    transition-duration: 180ms;
+    transition-timing-function: ease-out;
+}
+
+.app-content.is-page-updating {
+    opacity: 0.72;
+    pointer-events: none;
+    transition: opacity 160ms ease-out;
+}
+
+.app-content.is-page-updated {
+    animation: app-content-enter 180ms ease-out;
+}
+
+.app-sidebar-nav > a,
+.app-mobile-navigation > a {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.75rem;
+    border-radius: 0.75rem;
+    padding: 0.625rem 0.75rem;
+    color: var(--color-gray-700);
+}
+
+.app-sidebar-nav > a:hover,
+.app-mobile-navigation > a:hover {
+    background-color: var(--color-gray-100);
+    color: var(--color-gray-900);
+}
+
+.app-sidebar-nav > a[aria-current='page'],
+.app-mobile-navigation > a[aria-current='page'] {
+    background-color: var(--color-rose-50);
+    color: var(--color-gray-900);
+    font-weight: 600;
+    box-shadow: inset 3px 0 var(--color-rose-600);
+}
+
+@media (min-width: 1280px) {
+    .app-content :where(.max-w-7xl) {
+        max-width: min(100%, 112rem);
+    }
+
+    .app-content :where(.max-w-6xl) {
+        max-width: min(100%, 104rem);
+    }
+
+    .app-content :where(.max-w-5xl) {
+        max-width: min(100%, 92rem);
+    }
+
+    .app-content :where(.max-w-4xl) {
+        max-width: min(100%, 80rem);
+    }
+
+    .app-content :where(.max-w-3xl) {
+        max-width: min(100%, 68rem);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+        animation: none;
+    }
+
+    .app-content :where(a, button, input, select, textarea, summary, [role='button']) {
+        scroll-behavior: auto;
+        transition-duration: 0.01ms;
+    }
+
+    .app-content.is-page-updating,
+    .app-content.is-page-updated {
+        animation: none;
+        transition: none;
+    }
+
+    .app-content.is-page-updating .animate-spin {
+        animation: none;
+    }
+
+    .app-mobile-navigation {
+        transition: none;
+    }
+}

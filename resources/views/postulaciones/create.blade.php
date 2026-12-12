@@ -16,7 +16,7 @@
             </p>
         </div>
 
-        <form action="{{ route('postulaciones.store', $convocatoria) }}" method="POST" enctype="multipart/form-data" class="mt-6 space-y-5 rounded-lg border border-gray-200 bg-white p-6">
+        <form action="{{ route('postulaciones.store', $convocatoria) }}" method="POST" enctype="multipart/form-data" data-async-page-update class="mt-6 space-y-5 rounded-lg border border-gray-200 bg-white p-6">
             @csrf
 
             @if ($errors->any())

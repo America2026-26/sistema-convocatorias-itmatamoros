@@ -129,7 +129,7 @@
                         Registra la decisión formal adoptada por la Comisión. Una inconformidad procedente rectifica el dictamen, pero no implica automáticamente aprobar al aspirante: el resultado definitivo puede seguir siendo no aprobado. Al ratificar se conserva el resultado preliminar. Adjunta la resolución oficial firmada.
                     </p>
                     <form action="{{ route('dictaminador.inconformidades.resolve', $inconformidad) }}" method="POST"
-                        enctype="multipart/form-data" class="mt-4 space-y-4">
+                        enctype="multipart/form-data" data-async-page-update class="mt-4 space-y-4">
                         @csrf
                         @method('PATCH')
                         <fieldset>
