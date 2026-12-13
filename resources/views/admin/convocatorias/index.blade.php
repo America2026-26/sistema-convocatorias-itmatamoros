@@ -22,6 +22,64 @@
             </div>
         @endif
 
+        <form method="GET" action="{{ route('admin.convocatorias.index') }}"
+            class="mb-5 grid gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm md:grid-cols-2 xl:grid-cols-6">
+            <div class="md:col-span-2 xl:col-span-2">
+                <label for="buscar_convocatoria" class="mb-1 block text-xs font-semibold text-gray-600">Buscar</label>
+                <input id="buscar_convocatoria" name="buscar" type="search"
+                    value="{{ $filters['buscar'] }}"
+                    placeholder="Título, número o diagonal"
+                    class="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm focus:border-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-900/20">
+            </div>
+            <div>
+                <label for="tipo_concurso_filtro" class="mb-1 block text-xs font-semibold text-gray-600">Tipo de convocatoria</label>
+                <select id="tipo_concurso_filtro" name="tipo_concurso" class="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm">
+                    <option value="">Todos</option>
+                    @foreach (['Abierta', 'Cerrada'] as $contestType)
+                        <option value="{{ $contestType }}" @selected($filters['tipo_concurso'] === $contestType)>{{ $contestType }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label for="tipo_personal_filtro" class="mb-1 block text-xs font-semibold text-gray-600">Tipo de personal</label>
+                <select id="tipo_personal_filtro" name="tipo_personal" class="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm">
+                    <option value="">Todos</option>
+                    @foreach (['Docente', 'No docente'] as $personnelType)
+                        <option value="{{ $personnelType }}" @selected($filters['tipo_personal'] === $personnelType)>{{ $personnelType }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label for="estatus_filtro" class="mb-1 block text-xs font-semibold text-gray-600">Estado</label>
+                <select id="estatus_filtro" name="estatus" class="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm">
+                    <option value="">Todos</option>
+                    @foreach (['Activa', 'Borrador', 'Cerrada'] as $status)
+                        <option value="{{ $status }}" @selected($filters['estatus'] === $status)>{{ $status }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div>
+                <label for="orden_convocatoria" class="mb-1 block text-xs font-semibold text-gray-600">Ordenar por</label>
+                <select id="orden_convocatoria" name="orden" class="w-full rounded-lg border border-gray-300 px-3 py-2.5 text-sm">
+                    <option value="reciente" @selected($filters['orden'] === 'reciente')>Más reciente</option>
+                    <option value="antigua" @selected($filters['orden'] === 'antigua')>Más antigua</option>
+                    <option value="por_vencer" @selected($filters['orden'] === 'por_vencer')>A punto de vencer</option>
+                    <option value="publicacion" @selected($filters['orden'] === 'publicacion')>Fecha de publicación</option>
+                    <option value="cierre" @selected($filters['orden'] === 'cierre')>Fecha de cierre</option>
+                </select>
+            </div>
+            <div class="flex items-end gap-2 md:col-span-2 xl:col-span-6">
+                <button type="submit"
+                    class="rounded-lg bg-rose-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-800">
+                    Aplicar filtros
+                </button>
+                <a href="{{ route('admin.convocatorias.index') }}"
+                    class="rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50">
+                    Limpiar
+                </a>
+            </div>
+        </form>
+
         <div class="space-y-4">
             @forelse ($convocatorias as $convocatoria)
                 <article class="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
@@ -39,7 +97,10 @@
                         </div>
                         <div class="flex flex-wrap gap-3">
                             @if ($convocatoria->estatus !== 'Borrador')
-                                <a href="{{ route('convocatorias.show', $convocatoria) }}" class="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-900 hover:bg-rose-50">Ver convocatoria</a>
+                                <a href="{{ route('admin.convocatorias.preview-pdf', $convocatoria) }}" target="_blank" rel="noopener"
+                                    class="rounded-lg border border-rose-200 px-3 py-2 text-sm font-semibold text-rose-900 hover:bg-rose-50">
+                                    Vista previa PDF
+                                </a>
                             @endif
                             <a href="{{ route('admin.postulaciones.index', ['convocatoria' => $convocatoria->id]) }}" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Postulantes</a> 
                             <a href="{{ route('admin.convocatorias.edit', $convocatoria) }}" class="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">Editar</a>

@@ -8,6 +8,8 @@ use App\Models\AuditLog;
 use App\Models\CatalogoPlaza;
 use App\Models\CatalogoSalario;
 use App\Models\Convocatoria;
+use App\Services\BusinessDayCalendar;
+use App\Services\ConvocatoriaDocxPdfGenerator;
 use App\Services\OneDriveDocumentStorage;
 use App\Services\TeachingPlazaAvailability;
 use Carbon\Carbon;
@@ -20,6 +22,7 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use InvalidArgumentException;
 use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
 
 class ConvocatoriaController extends Controller
 {
@@ -30,22 +33,71 @@ class ConvocatoriaController extends Controller
         'Cerrada|No docente' => 'CCND',
     ];
 
-    public function index(): View
+    public function index(Request $request): View
     {
+        $filters = $request->validate([
+            'buscar' => ['nullable', 'string', 'max:255'],
+            'tipo_concurso' => ['nullable', Rule::in(['Abierta', 'Cerrada'])],
+            'tipo_personal' => ['nullable', Rule::in(['Docente', 'No docente'])],
+            'estatus' => ['nullable', Rule::in(['Activa', 'Borrador', 'Cerrada'])],
+            'orden' => ['nullable', Rule::in([
+                'reciente',
+                'antigua',
+                'por_vencer',
+                'publicacion',
+                'cierre',
+            ])],
+        ]);
+        $search = trim((string) ($filters['buscar'] ?? ''));
+        $contestType = $filters['tipo_concurso'] ?? null;
+        $personnelType = $filters['tipo_personal'] ?? null;
+        $status = $filters['estatus'] ?? null;
+        $order = $filters['orden'] ?? 'reciente';
+
+        $query = Convocatoria::query()
+            ->withCount([
+                'postulaciones',
+                'postulaciones as pendientes_count' => fn ($query) => $query
+                    ->where('estatus', 'pendiente'),
+            ])
+            ->when($contestType !== null, fn ($query) => $query->where('tipo_concurso', $contestType))
+            ->when($personnelType !== null, fn ($query) => $query->where('tipo_personal', $personnelType))
+            ->when($status !== null, fn ($query) => $query->where('estatus', $status))
+            ->when($search !== '', function ($query) use ($search): void {
+                $pattern = '%'.$search.'%';
+                $query->where(function ($query) use ($pattern): void {
+                    $query->where('titulo', 'like', $pattern)
+                        ->orWhere('numero_convocatoria', 'like', $pattern)
+                        ->orWhere('detalles_especificos', 'like', $pattern);
+                });
+            });
+
+        $query = match ($order) {
+            'antigua' => $query->orderBy('created_at')->orderBy('id'),
+            'por_vencer' => $query
+                ->where('estatus', 'Activa')
+                ->whereDate('fecha_fin', '>=', today())
+                ->whereDate('fecha_fin', '<=', today()->addDays(7))
+                ->orderBy('fecha_fin')
+                ->orderBy('id'),
+            'publicacion' => $query->orderByDesc('fecha_publicacion')->orderByDesc('id'),
+            'cierre' => $query->orderBy('fecha_fin')->orderBy('id'),
+            default => $query->orderByDesc('created_at')->orderByDesc('id'),
+        };
+
         return view('admin.convocatorias.index', [
-            'convocatorias' => Convocatoria::query()
-                ->withCount([
-                    'postulaciones',
-                    'postulaciones as pendientes_count' => fn ($query) => $query
-                        ->where('estatus', 'pendiente'),
-                ])
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->paginate(15),
+            'convocatorias' => $query->paginate(15)->withQueryString(),
+            'filters' => [
+                'buscar' => $search,
+                'tipo_concurso' => $contestType,
+                'tipo_personal' => $personnelType,
+                'estatus' => $status,
+                'orden' => $order,
+            ],
         ]);
     }
 
-    public function create(Request $request): View
+    public function create(Request $request, BusinessDayCalendar $businessDays): View
     {
         $selectedTypes = null;
 
@@ -56,8 +108,16 @@ class ConvocatoriaController extends Controller
             ]);
         }
 
+        $publicationDate = Carbon::parse(old('fecha_publicacion', today()->toDateString()))->startOfDay();
+
         return view('admin.convocatorias.create', [
             'selectedTypes' => $selectedTypes,
+            'automaticClosingDate' => $businessDays
+                ->addBusinessDays($publicationDate, 10)
+                ->toDateString(),
+            'automaticReviewDeadline' => $businessDays
+                ->naturalDeadline($publicationDate, Convocatoria::PUBLICATION_VALIDITY_DAYS),
+            'nonWorkingDates' => $businessDays->nonWorkingDates(),
             'numeroConvocatoriaSugerido' => $selectedTypes === null
                 ? null
                 : $this->nextConvocatoriaNumber(
@@ -66,6 +126,21 @@ class ConvocatoriaController extends Controller
                     today()->toDateString(),
                 ),
         ]);
+    }
+
+    public function previewPdf(
+        Convocatoria $convocatoria,
+        ConvocatoriaDocxPdfGenerator $docxPdfGenerator,
+        OneDriveDocumentStorage $documentStorage,
+    ): Response {
+        abort_if($convocatoria->estatus === 'Borrador', 404);
+        abort_unless($docxPdfGenerator->hasTemplateAvailable($convocatoria), 404);
+
+        return $documentStorage->response(
+            OneDriveDocumentStorage::SYNC_DISK,
+            $docxPdfGenerator->persistPdf($convocatoria),
+            'convocatoria-'.$convocatoria->numero_convocatoria.'.pdf',
+        );
     }
 
     public function numberSuggestion(Request $request): JsonResponse
@@ -85,9 +160,12 @@ class ConvocatoriaController extends Controller
         ]);
     }
 
-    public function store(Request $request, TeachingPlazaAvailability $plazaAvailability): RedirectResponse
-    {
-        $data = $this->validatedData($request, $plazaAvailability);
+    public function store(
+        Request $request,
+        TeachingPlazaAvailability $plazaAvailability,
+        BusinessDayCalendar $businessDays,
+    ): RedirectResponse {
+        $data = $this->validatedData($request, $plazaAvailability, $businessDays);
         $actor = $request->user();
 
         $convocatoria = DB::transaction(function () use ($data, $actor): Convocatoria {
@@ -104,6 +182,10 @@ class ConvocatoriaController extends Controller
             );
             $data['numero_convocatoria'] = $numeroConvocatoria;
             $data['detalles_especificos']['numero_convocatoria'] = $numeroConvocatoria;
+            $data['titulo'] = $this->generatedConvocatoriaTitle([
+                'numero_convocatoria' => $numeroConvocatoria,
+                'clave_presupuestal' => $data['detalles_especificos']['clave_presupuestal'] ?? '',
+            ]);
 
             $convocatoria = Convocatoria::create([
                 ...$data,
@@ -124,10 +206,22 @@ class ConvocatoriaController extends Controller
             ->with('status', 'La convocatoria fue creada.');
     }
 
-    public function edit(Convocatoria $convocatoria): View
+    public function edit(Convocatoria $convocatoria, BusinessDayCalendar $businessDays): View
     {
         return view('admin.convocatorias.edit', [
             'convocatoria' => $convocatoria,
+            'automaticClosingDate' => $businessDays
+                ->addBusinessDays(
+                    $convocatoria->fecha_publicacion ?? $convocatoria->fecha_inicio,
+                    10,
+                )
+                ->toDateString(),
+            'automaticReviewDeadline' => $convocatoria->reviewerDeadline()
+                ?? $businessDays->naturalDeadline(
+                    $convocatoria->fecha_publicacion ?? $convocatoria->fecha_inicio,
+                    Convocatoria::PUBLICATION_VALIDITY_DAYS,
+                ),
+            'nonWorkingDates' => $businessDays->nonWorkingDates(),
         ]);
     }
 
@@ -135,8 +229,9 @@ class ConvocatoriaController extends Controller
         Request $request,
         Convocatoria $convocatoria,
         TeachingPlazaAvailability $plazaAvailability,
+        BusinessDayCalendar $businessDays,
     ): RedirectResponse {
-        $data = $this->validatedData($request, $plazaAvailability, $convocatoria);
+        $data = $this->validatedData($request, $plazaAvailability, $businessDays, $convocatoria);
         $actor = $request->user();
 
         $convocatoria = DB::transaction(function () use ($data, $convocatoria, $actor): Convocatoria {
@@ -159,6 +254,10 @@ class ConvocatoriaController extends Controller
 
             $data['numero_convocatoria'] = $numeroConvocatoria;
             $data['detalles_especificos']['numero_convocatoria'] = $numeroConvocatoria;
+            $data['titulo'] = $this->generatedConvocatoriaTitle([
+                'numero_convocatoria' => $numeroConvocatoria,
+                'clave_presupuestal' => $data['detalles_especificos']['clave_presupuestal'] ?? '',
+            ]);
             $convocatoria->update($data);
             $convocatoria->refresh();
 
@@ -181,14 +280,22 @@ class ConvocatoriaController extends Controller
         Request $request,
         Convocatoria $convocatoria,
         OneDriveDocumentStorage $documentStorage,
+        ConvocatoriaDocxPdfGenerator $docxPdfGenerator,
     ): RedirectResponse {
-        DB::transaction(function () use ($request, $convocatoria, $documentStorage): void {
+        DB::transaction(function () use ($request, $convocatoria, $documentStorage, $docxPdfGenerator): void {
             $convocatoria = Convocatoria::query()->lockForUpdate()->findOrFail($convocatoria->id);
             $postulaciones = $convocatoria->postulaciones()
                 ->with(['documentos', 'inconformidad'])
                 ->get();
             $postulantesCount = $postulaciones->count();
             $deletedFiles = [];
+
+            $this->deletePostulationFile(
+                $documentStorage,
+                $deletedFiles,
+                OneDriveDocumentStorage::SYNC_DISK,
+                $docxPdfGenerator->pdfStoragePath($convocatoria),
+            );
 
             foreach ($postulaciones as $postulacion) {
                 foreach ($postulacion->documentos as $documento) {
@@ -288,6 +395,7 @@ class ConvocatoriaController extends Controller
     private function validatedData(
         Request $request,
         TeachingPlazaAvailability $plazaAvailability,
+        BusinessDayCalendar $businessDays,
         ?Convocatoria $convocatoria = null,
     ): array {
         $allowedPersonnelTypes = $convocatoria === null
@@ -326,6 +434,7 @@ class ConvocatoriaController extends Controller
             $this->preparePublicationDrivenCreation(
                 $request,
                 $classification['tipo_personal'],
+                $businessDays,
             );
         }
 
@@ -406,6 +515,7 @@ class ConvocatoriaController extends Controller
             static fn (string $attribute): string => explode('.', $attribute)[0],
             array_keys($detailRules),
         ));
+        $allowedDetails[] = 'cronograma';
         $data = $request->validate(
             [
                 ...($convocatoria === null ? [] : [
@@ -500,6 +610,75 @@ class ConvocatoriaController extends Controller
             $details['periodo_vigencia'] = Carbon::parse($publicationDate)->format('d/m/Y')
                 .' al '.Carbon::parse($closingDate)->format('d/m/Y');
         }
+
+        $publication = $convocatoria?->fecha_publicacion
+            ?? (isset($data['fecha_publicacion']) ? Carbon::parse($data['fecha_publicacion']) : null);
+        $publication = $publication?->copy()->startOfDay() ?? today()->startOfDay();
+        $receptionStart = Carbon::parse(
+            $data['fecha_inicio'] ?? $convocatoria?->fecha_inicio?->toDateString() ?? $publication->toDateString(),
+        )->startOfDay();
+        $receptionEnd = Carbon::parse(
+            $data['fecha_fin'] ?? $convocatoria?->fecha_fin?->toDateString() ?? $receptionStart->toDateString(),
+        )->startOfDay();
+        $globalLimit = $businessDays->naturalDeadline(
+            $publication,
+            Convocatoria::PUBLICATION_VALIDITY_DAYS,
+        );
+        $reviewStart = $businessDays->nextBusinessDay($receptionEnd->copy()->addDay());
+        $preliminaryMinimum = $businessDays->addBusinessDays(
+            $receptionEnd,
+            Convocatoria::REVIEW_MIN_BUSINESS_DAYS,
+        );
+        $preliminaryMaximum = $businessDays->addBusinessDays(
+            $receptionEnd,
+            Convocatoria::REVIEW_MAX_BUSINESS_DAYS,
+        );
+        $previousSchedule = is_array($convocatoria?->schedule()) ? $convocatoria->schedule() : [];
+        $preliminaryReal = is_string($previousSchedule['fecha_preliminar_real'] ?? null)
+            ? $previousSchedule['fecha_preliminar_real']
+            : null;
+        $definitiveReal = is_string($previousSchedule['fecha_definitivo_real'] ?? null)
+            ? $previousSchedule['fecha_definitivo_real']
+            : null;
+        $inconformityEnd = null;
+        $definitiveTarget = $globalLimit->copy();
+
+        if ($preliminaryReal !== null) {
+            $preliminaryRealDate = Carbon::parse($preliminaryReal)->startOfDay();
+            $inconformityEnd = $businessDays->naturalDeadline(
+                $preliminaryRealDate,
+                Convocatoria::INCONFORMITY_NATURAL_DAYS,
+            );
+            $definitiveTarget = $globalLimit->lessThan($inconformityEnd)
+                ? $globalLimit->copy()
+                : $inconformityEnd->copy();
+        }
+
+        $details['cronograma'] = array_replace($previousSchedule, [
+            'fecha_publicacion' => $publication->toDateString(),
+            'fecha_recepcion_inicio' => $receptionStart->toDateString(),
+            'fecha_recepcion_fin' => $receptionEnd->toDateString(),
+            'fecha_inicio_revision' => $reviewStart->toDateString(),
+            'fecha_preliminar_minima' => $preliminaryMinimum->toDateString(),
+            'fecha_preliminar_maxima' => $preliminaryMaximum->toDateString(),
+            'fecha_preliminar_real' => $preliminaryReal,
+            'fecha_inconformidad_inicio' => $preliminaryReal,
+            'fecha_inconformidad_fin' => $inconformityEnd?->toDateString(),
+            'fecha_definitivo_objetivo' => $definitiveTarget->toDateString(),
+            'fecha_definitivo_real' => $definitiveReal,
+            'fecha_limite_global' => $globalLimit->toDateString(),
+            'dias_totales_maximos' => Convocatoria::PUBLICATION_VALIDITY_DAYS,
+            'unidad_revision' => 'días hábiles',
+        ]);
+
+        $configuredFinalLimit = isset($details['fecha_limite_dictamenes'])
+            ? Carbon::parse((string) $details['fecha_limite_dictamenes'])->startOfDay()
+            : $globalLimit;
+        if ($configuredFinalLimit->greaterThan($globalLimit)) {
+            throw ValidationException::withMessages([
+                'detalles.fecha_limite_dictamenes' => 'La fecha definitiva no puede superar los 60 días naturales desde la publicación.',
+            ]);
+        }
         $details['lugar_emision'] = trim($data['lugar']);
         $details['localidad_instituto'] = 'Matamoros, Tamaulipas';
         $institute = trim((string) ($details['instituto'] ?? ''));
@@ -510,9 +689,6 @@ class ConvocatoriaController extends Controller
             ?? $details['fecha_emision']
             ?? $convocatoria?->fecha_publicacion?->toDateString()
             ?? today()->toDateString();
-        if ($convocatoria === null) {
-            $data['titulo'] = $this->generatedConvocatoriaTitle($details);
-        }
         unset($data['detalles']);
         unset($data['lugar']);
         $details['plazas_disponibles'] = $convocatoria?->availablePositionsCount() ?? 1;
@@ -528,7 +704,7 @@ class ConvocatoriaController extends Controller
             $data['estatus'] = 'Activa';
         }
         $fechaInicio = Carbon::parse($data['fecha_inicio'])->startOfDay();
-        $minimumBusinessDayClosingDate = $fechaInicio->copy()->addWeekdays(10);
+        $minimumBusinessDayClosingDate = $businessDays->addBusinessDays($fechaInicio, 10);
         $fechaFin = isset($data['fecha_fin'])
             ? Carbon::parse($data['fecha_fin'])
             : $minimumBusinessDayClosingDate->copy();
@@ -635,22 +811,28 @@ class ConvocatoriaController extends Controller
     private function generatedConvocatoriaTitle(array $details): string
     {
         $parts = array_filter([
+            trim((string) ($details['numero_convocatoria'] ?? '')),
             trim((string) ($details['clave_presupuestal'] ?? '')),
-            trim((string) ($details['descripcion_plaza'] ?? '')),
         ], static fn (string $value): bool => $value !== '');
 
         return mb_substr(implode(' - ', $parts), 0, 255);
     }
 
-    private function preparePublicationDrivenCreation(Request $request, string $tipoPersonal): void
-    {
+    private function preparePublicationDrivenCreation(
+        Request $request,
+        string $tipoPersonal,
+        BusinessDayCalendar $businessDays,
+    ): void {
         $input = $request->validate([
             'lugar' => ['required', 'string', 'max:255'],
             'fecha_publicacion' => ['required', 'date'],
         ]);
         $publicationDate = Carbon::parse($input['fecha_publicacion'])->startOfDay();
-        $closingDate = $publicationDate->copy()->addWeekdays(10);
-        $reviewDeadline = $publicationDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1);
+        $closingDate = $businessDays->addBusinessDays($publicationDate, 10);
+        $reviewDeadline = $businessDays->naturalDeadline(
+            $publicationDate,
+            Convocatoria::PUBLICATION_VALIDITY_DAYS,
+        );
         $requestedClosingDate = $closingDate->toDateString();
         if ($tipoPersonal === 'No docente' && $request->filled('fecha_fin')) {
             $requestedClosingDate = $request->validate([
@@ -658,6 +840,40 @@ class ConvocatoriaController extends Controller
             ])['fecha_fin'];
         }
         $details = (array) $request->input('detalles', []);
+
+        $reviewStart = $businessDays->nextBusinessDay(
+            Carbon::parse($requestedClosingDate)->copy()->addDay(),
+        );
+        $preliminaryMinimum = $businessDays->addBusinessDays(
+            Carbon::parse($requestedClosingDate)->startOfDay(),
+            Convocatoria::REVIEW_MIN_BUSINESS_DAYS,
+        );
+        $preliminaryMaximum = $businessDays->addBusinessDays(
+            Carbon::parse($requestedClosingDate)->startOfDay(),
+            Convocatoria::REVIEW_MAX_BUSINESS_DAYS,
+        );
+        $inconformityDeadline = $businessDays->naturalDeadline(
+            $preliminaryMaximum,
+            Convocatoria::INCONFORMITY_NATURAL_DAYS,
+        );
+        $definitiveTarget = $reviewDeadline->lessThan($inconformityDeadline)
+            ? $reviewDeadline
+            : $inconformityDeadline;
+
+        $schedule = [
+            'fecha_publicacion' => $publicationDate->toDateString(),
+            'fecha_recepcion_inicio' => $publicationDate->toDateString(),
+            'fecha_recepcion_fin' => $requestedClosingDate,
+            'fecha_inicio_revision' => $reviewStart->toDateString(),
+            'fecha_preliminar_minima' => $preliminaryMinimum->toDateString(),
+            'fecha_preliminar_maxima' => $preliminaryMaximum->toDateString(),
+            'fecha_inconformidad_inicio' => $preliminaryMaximum->toDateString(),
+            'fecha_inconformidad_fin' => $inconformityDeadline->toDateString(),
+            'fecha_definitivo_objetivo' => $definitiveTarget->toDateString(),
+            'fecha_limite_global' => $reviewDeadline->toDateString(),
+            'dias_totales_maximos' => Convocatoria::PUBLICATION_VALIDITY_DAYS,
+            'unidad_revision' => 'días hábiles',
+        ];
 
         if ($tipoPersonal === 'No docente') {
             $scheduleBaseDate = Carbon::parse($requestedClosingDate)->startOfDay();
@@ -684,6 +900,7 @@ class ConvocatoriaController extends Controller
                 'periodo_vigencia' => $publicationDate->format('d/m/Y').' al '.$closingDate->format('d/m/Y'),
                 'fecha_fin_vigencia' => $reviewDeadline->toDateString(),
                 'fecha_limite_dictamenes' => $reviewDeadline->toDateString(),
+                'cronograma' => $schedule,
             ]),
         ]);
     }

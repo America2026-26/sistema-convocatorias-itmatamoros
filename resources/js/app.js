@@ -1105,6 +1105,11 @@ if (convocatoriaForm) {
         String(date.getDate()).padStart(2, '0'),
     ].join('-');
 
+    const nonWorkingDates = new Set(JSON.parse(convocatoriaForm.dataset.nonWorkingDates || '[]'));
+    const isBusinessDay = (date) => date.getDay() !== 0
+        && date.getDay() !== 6
+        && !nonWorkingDates.has(toDateInputValue(date));
+
     const addWeekdays = (dateValue, weekdays) => {
         const date = new Date(`${dateValue}T00:00:00`);
 
@@ -1117,13 +1122,31 @@ if (convocatoriaForm) {
         while (remainingWeekdays > 0) {
             date.setDate(date.getDate() + 1);
 
-            if (date.getDay() !== 0 && date.getDay() !== 6) {
+            if (isBusinessDay(date)) {
                 remainingWeekdays -= 1;
             }
         }
 
         return toDateInputValue(date);
     };
+
+    const nextBusinessDay = (dateValue) => {
+        const date = new Date(`${dateValue}T00:00:00`);
+
+        if (Number.isNaN(date.getTime())) {
+            return '';
+        }
+
+        while (!isBusinessDay(date)) {
+            date.setDate(date.getDate() + 1);
+        }
+
+        return toDateInputValue(date);
+    };
+
+    const addNaturalDays = (dateValue, days) => nextBusinessDay(
+        addCalendarDays(dateValue, days - 1),
+    );
 
     const addCalendarDays = (dateValue, days) => {
         const date = new Date(`${dateValue}T00:00:00`);
@@ -1192,11 +1215,32 @@ if (convocatoriaForm) {
         }
 
         const publicationDate = convocatoriaForm.dataset.publicationDate || startDate;
-        const generalDeadline = addCalendarDays(publicationDate, publicationValidityDays - 1);
+        const generalDeadline = addNaturalDays(publicationDate, publicationValidityDays);
 
         if (generalDeadlineLabel) {
             const period = `${publicationValidityDays} días naturales`;
             generalDeadlineLabel.textContent = `Límite general para todo el proceso: ${formatDate(generalDeadline)} (${period} desde la publicación).`;
+        }
+
+        const reviewStart = nextBusinessDay(addCalendarDays(endDateInput.value, 1));
+        const preliminaryMinimum = addWeekdays(reviewStart, 15);
+        const preliminaryMaximum = addWeekdays(reviewStart, 30);
+        const scheduleReviewStart = convocatoriaForm.querySelector('[data-schedule-review-start]');
+        const schedulePreliminary = convocatoriaForm.querySelector('[data-schedule-preliminary]');
+        const scheduleInconformity = convocatoriaForm.querySelector('[data-schedule-inconformity]');
+        const scheduleGlobal = convocatoriaForm.querySelector('[data-schedule-global]');
+
+        if (scheduleReviewStart) {
+            scheduleReviewStart.textContent = formatDate(reviewStart);
+        }
+        if (schedulePreliminary) {
+            schedulePreliminary.textContent = `${formatDate(preliminaryMinimum)} al ${formatDate(preliminaryMaximum)} (15–30 días hábiles)`;
+        }
+        if (scheduleInconformity) {
+            scheduleInconformity.textContent = '10 días naturales después del preliminar';
+        }
+        if (scheduleGlobal) {
+            scheduleGlobal.textContent = `${formatDate(generalDeadline)} (60 días naturales desde la publicación)`;
         }
 
         if (generalDeadlineWarning) {
@@ -1254,7 +1298,7 @@ if (convocatoriaForm) {
             }
 
             const closingDate = addWeekdays(publicationDateField.value, 10);
-            const reviewDeadline = addCalendarDays(publicationDateField.value, publicationValidityDays - 1);
+            const reviewDeadline = addNaturalDays(publicationDateField.value, publicationValidityDays);
             if (!isEditableAutomaticClosingDate || !endDateWasEdited) {
                 endDateInput.value = closingDate;
             }
@@ -1476,10 +1520,17 @@ const returnModal = document.querySelector('[data-return-modal]');
 if (returnModal) {
     const returnModalPanel = returnModal.querySelector('[data-return-modal-panel]');
     const returnModalMessage = returnModal.querySelector('[data-return-modal-message]');
+    const returnModalComments = returnModal.querySelector('[data-return-comments]');
     const returnModalCancel = returnModal.querySelector('[data-return-cancel]');
     const returnModalConfirm = returnModal.querySelector('[data-return-confirm]');
     let returnForm = null;
     let returnPreviousFocus = null;
+
+    returnModalComments?.addEventListener('input', () => {
+        if (returnModalComments instanceof HTMLTextAreaElement) {
+            returnModalComments.setCustomValidity('');
+        }
+    });
 
     const setReturnModalOpen = (isOpen) => {
         returnModal.classList.toggle('hidden', !isOpen);
@@ -1506,15 +1557,36 @@ if (returnModal) {
             const applicant = returnForm.dataset.returnUser ?? 'el usuario';
             const convocatoria = returnForm.dataset.returnConvocatoria ?? 'esta convocatoria';
             returnModalMessage.textContent = `¿Devolver el expediente de ${applicant} para la convocatoria "${convocatoria}"? El usuario recibirá una notificación y podrá corregirlo.`;
+            if (returnModalComments instanceof HTMLTextAreaElement) {
+                returnModalComments.value = '';
+                window.setTimeout(() => returnModalComments.focus(), 0);
+            }
             setReturnModalOpen(true);
         });
     });
 
     returnModalCancel?.addEventListener('click', () => setReturnModalOpen(false));
     returnModalConfirm?.addEventListener('click', () => {
-        if (returnForm) {
-            returnForm.submit();
+        if (!returnForm) {
+            return;
         }
+
+        if (!(returnModalComments instanceof HTMLTextAreaElement)
+            || returnModalComments.value.trim().length < 3) {
+            returnModalComments?.focus();
+            returnModalComments?.setCustomValidity('Escribe al menos 3 caracteres con las observaciones.');
+            returnModalComments?.reportValidity();
+            return;
+        }
+
+        returnModalComments.setCustomValidity('');
+        returnForm.querySelectorAll('input[name="comentarios_revision"]').forEach((input) => input.remove());
+        const commentsInput = document.createElement('input');
+        commentsInput.type = 'hidden';
+        commentsInput.name = 'comentarios_revision';
+        commentsInput.value = returnModalComments.value.trim();
+        returnForm.appendChild(commentsInput);
+        returnForm.submit();
     });
     returnModal.addEventListener('click', (event) => {
         if (event.target === returnModal) {
@@ -2249,6 +2321,590 @@ const showAsyncPageFeedback = (message, tone = 'info') => {
         asyncPageFeedback.classList.add('hidden');
     }, 6500);
 };
+
+const initializeOfficeUploadCards = (root = document) => {
+    root.querySelectorAll('[data-office-upload-card]').forEach((card) => {
+        if (!(card instanceof HTMLElement) || card.dataset.officeInitialized === 'true') {
+            return;
+        }
+
+        card.dataset.officeInitialized = 'true';
+        const input = card.querySelector('[data-office-file-input]');
+        const selected = card.querySelector('[data-office-selected]');
+        const name = card.querySelector('[data-office-file-name]');
+        const remove = card.querySelector('[data-office-remove]');
+
+        if (!(input instanceof HTMLInputElement)
+            || !(selected instanceof HTMLElement)
+            || !(name instanceof HTMLElement)
+            || !(remove instanceof HTMLElement)) {
+            return;
+        }
+
+        const reset = () => {
+            input.value = '';
+            selected.classList.add('hidden');
+            selected.classList.remove('flex');
+            card.animate(
+                [{ opacity: 0.65, transform: 'scale(0.995)' }, { opacity: 1, transform: 'scale(1)' }],
+                { duration: 160, easing: 'ease-out' },
+            );
+        };
+
+        input.addEventListener('change', () => {
+            const file = input.files?.[0];
+
+            if (!file) {
+                reset();
+                return;
+            }
+
+            name.textContent = file.name;
+            selected.classList.remove('hidden');
+            selected.classList.add('flex');
+            card.animate(
+                [
+                    { transform: 'scale(0.985)', boxShadow: '0 0 0 rgba(5,150,105,0)' },
+                    { transform: 'scale(1)', boxShadow: '0 8px 24px rgba(5,150,105,0.12)' },
+                ],
+                { duration: 260, easing: 'ease-out' },
+            );
+        });
+
+        remove.addEventListener('click', reset);
+    });
+};
+
+const initializePdfUploadCards = (root = document) => {
+    root.querySelectorAll('[data-pdf-upload-card]').forEach((card) => {
+        if (card instanceof HTMLElement && card.dataset.pdfInitialized === 'true') {
+            return;
+        }
+
+        if (!(card instanceof HTMLElement)) {
+            return;
+        }
+
+        card.dataset.pdfInitialized = 'true';
+        const input = card.querySelector('[data-pdf-input]');
+        const selected = card.querySelector('[data-pdf-selected]');
+        const name = card.querySelector('[data-pdf-name]');
+        const remove = card.querySelector('[data-pdf-remove]');
+
+        if (!(input instanceof HTMLInputElement) || !(selected instanceof HTMLElement)
+            || !(name instanceof HTMLElement) || !(remove instanceof HTMLElement)) {
+            return;
+        }
+
+        const resetSelection = (animate = false) => {
+            input.value = '';
+            selected.classList.add('hidden');
+            selected.classList.remove('flex');
+            remove.classList.add('hidden');
+            remove.classList.remove('inline-flex');
+            card.classList.remove('border-emerald-300', 'bg-emerald-50/30');
+
+            if (animate) {
+                card.animate(
+                    [{ opacity: 0.55, transform: 'scale(0.995)' }, { opacity: 1, transform: 'scale(1)' }],
+                    { duration: 180, easing: 'ease-out' },
+                );
+            }
+        };
+
+        input.addEventListener('change', () => {
+            const file = input.files?.[0];
+
+            if (!file) {
+                resetSelection();
+                return;
+            }
+
+            if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+                resetSelection();
+                window.alert('Selecciona únicamente un archivo PDF.');
+                return;
+            }
+
+            name.textContent = file.name;
+            selected.classList.remove('hidden');
+            selected.classList.add('flex');
+            remove.classList.remove('hidden');
+            remove.classList.add('inline-flex');
+            card.classList.add('border-emerald-300', 'bg-emerald-50/30');
+            card.animate(
+                [
+                    { transform: 'scale(0.985)', boxShadow: '0 0 0 rgba(5,150,105,0)' },
+                    { transform: 'scale(1)', boxShadow: '0 8px 24px rgba(5,150,105,0.12)' },
+                ],
+                { duration: 260, easing: 'ease-out' },
+            );
+        });
+
+        remove.addEventListener('click', () => resetSelection(true));
+    });
+
+    root.querySelectorAll('[data-clear-pdf-files]').forEach((button) => {
+        if (!(button instanceof HTMLElement) || button.dataset.pdfClearInitialized === 'true') {
+            return;
+        }
+
+        button.dataset.pdfClearInitialized = 'true';
+        button.addEventListener('click', () => {
+            const form = button.closest('form');
+            form?.querySelectorAll('[data-pdf-input]').forEach((input) => {
+                if (input instanceof HTMLInputElement) {
+                    input.value = '';
+                    input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            });
+            form?.querySelectorAll('[data-pdf-selected]').forEach((selected) => {
+                if (selected instanceof HTMLElement) {
+                    selected.classList.add('hidden');
+                    selected.classList.remove('flex');
+                }
+            });
+            form?.querySelectorAll('[data-pdf-remove]').forEach((remove) => {
+                if (remove instanceof HTMLElement) {
+                    remove.classList.add('hidden');
+                    remove.classList.remove('inline-flex');
+                }
+            });
+            form?.querySelectorAll('[data-pdf-upload-card]').forEach((card) => {
+                if (card instanceof HTMLElement) {
+                    card.classList.remove('border-emerald-300', 'bg-emerald-50/30');
+                }
+            });
+        });
+    });
+};
+
+const initializeCatalogInlineViewer = (root = document) => {
+    root.querySelectorAll('[data-catalog-card]').forEach((card) => {
+        if (!(card instanceof HTMLElement) || card.dataset.inlineInitialized === 'true') {
+            return;
+        }
+
+        card.dataset.inlineInitialized = 'true';
+        const panel = card.querySelector('[data-catalog-inline-panel]');
+        const title = card.querySelector('[data-catalog-inline-title]');
+        const loading = card.querySelector('[data-catalog-inline-loading]');
+        const status = card.querySelector('[data-catalog-inline-status]');
+        const grid = card.querySelector('[data-catalog-inline-grid]');
+        const gridHead = card.querySelector('[data-catalog-inline-head]');
+        const gridBody = card.querySelector('[data-catalog-inline-body]');
+        const saveButton = card.querySelector('[data-catalog-inline-save]');
+        const closeButton = card.querySelector('[data-catalog-inline-close]');
+        let updateUrl = null;
+        let originalRows = [];
+        let changedCells = new Map();
+
+        const closePanel = () => {
+            panel?.classList.add('hidden');
+        };
+
+        card.querySelectorAll('[data-catalog-inline-open]').forEach((button) => {
+            button.addEventListener('click', async () => {
+                const previewUrl = button.dataset.catalogPreviewUrl;
+                updateUrl = button.dataset.catalogUpdateUrl ?? null;
+                changedCells = new Map();
+
+                if (!previewUrl || !(panel instanceof HTMLElement)) {
+                    return;
+                }
+
+                panel.classList.remove('hidden');
+                panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                loading?.classList.remove('hidden');
+                grid?.classList.add('hidden');
+                status?.classList.add('hidden');
+                if (saveButton instanceof HTMLButtonElement) {
+                    saveButton.disabled = true;
+                    saveButton.classList.add('opacity-50');
+                }
+
+                try {
+                    const response = await fetch(previewUrl, {
+                        headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    });
+                    if (!response.ok) {
+                        throw new Error('No fue posible cargar el Excel seleccionado.');
+                    }
+
+                    const data = await response.json();
+                    originalRows = Array.isArray(data.filas) ? data.filas : [];
+                    if (title instanceof HTMLElement) {
+                        title.textContent = `${data.archivo?.nombre ?? 'Catálogo'} · ${data.hoja ?? 'Hoja 1'}`;
+                    }
+
+                    gridHead?.replaceChildren();
+                    gridBody?.replaceChildren();
+                    const columnCount = originalRows.reduce(
+                        (highest, row) => Math.max(highest, Array.isArray(row) ? row.length : 0),
+                        0,
+                    );
+                    const headerRow = originalRows[0] ?? [];
+
+                    if (gridHead instanceof HTMLElement) {
+                        const headRow = document.createElement('tr');
+                        const corner = document.createElement('th');
+                        corner.className = 'sticky left-0 top-0 z-20 border-b border-r border-gray-300 bg-slate-100 px-3 py-2 text-left text-xs text-gray-500';
+                        corner.textContent = '#';
+                        headRow.appendChild(corner);
+
+                        for (let column = 1; column <= columnCount; column += 1) {
+                            const header = document.createElement('th');
+                            header.className = 'sticky top-0 z-10 border-b border-r border-gray-300 bg-slate-100 px-3 py-2 text-left text-xs font-semibold text-gray-700';
+                            header.textContent = String(headerRow[column - 1] ?? String.fromCharCode(64 + column));
+                            headRow.appendChild(header);
+                        }
+                        gridHead.appendChild(headRow);
+                    }
+
+                    if (gridBody instanceof HTMLElement) {
+                        originalRows.forEach((row, rowIndex) => {
+                            if (rowIndex === 0) {
+                                return;
+                            }
+
+                            const tableRow = document.createElement('tr');
+                            const rowHeader = document.createElement('th');
+                            rowHeader.className = 'sticky left-0 z-[1] border-b border-r border-gray-300 bg-slate-100 px-3 py-2 text-xs text-gray-500';
+                            rowHeader.textContent = String(rowIndex + 1);
+                            tableRow.appendChild(rowHeader);
+
+                            for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
+                                const editable = document.createElement('td');
+                                editable.className = 'min-w-[9rem] border-b border-r border-gray-200 px-3 py-2 outline-none transition focus:bg-emerald-50';
+                                editable.contentEditable = 'true';
+                                editable.dataset.row = String(rowIndex + 1);
+                                editable.dataset.column = String(columnIndex + 1);
+                                editable.textContent = String(Array.isArray(row) ? row[columnIndex] ?? '' : '');
+
+                                editable.addEventListener('input', () => {
+                                    const rowNumber = Number(editable.dataset.row);
+                                    const columnNumber = Number(editable.dataset.column);
+                                    const key = `${rowNumber}:${columnNumber}`;
+                                    const originalValue = String(originalRows[rowNumber - 1]?.[columnNumber - 1] ?? '');
+
+                                    if (editable.textContent === originalValue) {
+                                        changedCells.delete(key);
+                                        editable.classList.remove('bg-amber-50');
+                                    } else {
+                                        changedCells.set(key, {
+                                            fila: rowNumber,
+                                            columna: columnNumber,
+                                            valor: editable.textContent,
+                                        });
+                                        editable.classList.add('bg-amber-50');
+                                    }
+
+                                    if (saveButton instanceof HTMLButtonElement) {
+                                        saveButton.disabled = changedCells.size === 0;
+                                        saveButton.classList.toggle('opacity-50', changedCells.size === 0);
+                                    }
+                                });
+
+                                tableRow.appendChild(editable);
+                            }
+                            gridBody.appendChild(tableRow);
+                        });
+                    }
+
+                    loading?.classList.add('hidden');
+                    grid?.classList.remove('hidden');
+                    if (data.limitado && status instanceof HTMLElement) {
+                        status.textContent = 'Vista limitada a las primeras 500 filas y 50 columnas.';
+                        status.classList.remove('hidden');
+                    }
+                } catch (error) {
+                    loading?.classList.add('hidden');
+                    if (status instanceof HTMLElement) {
+                        status.textContent = error instanceof Error ? error.message : 'No fue posible cargar el Excel.';
+                        status.classList.remove('hidden');
+                    }
+                }
+            });
+        });
+
+        closeButton?.addEventListener('click', closePanel);
+
+        saveButton?.addEventListener('click', async () => {
+            if (!updateUrl || changedCells.size === 0) {
+                return;
+            }
+
+            saveButton.disabled = true;
+            saveButton.textContent = 'Guardando...';
+
+            try {
+                const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+                const response = await fetch(updateUrl, {
+                    method: 'POST',
+                    headers: {
+                        Accept: 'application/json',
+                        'Content-Type': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-CSRF-TOKEN': token ?? '',
+                    },
+                    body: JSON.stringify({ celdas: Array.from(changedCells.values()) }),
+                });
+                const payload = await response.json();
+                if (!response.ok) {
+                    throw new Error(payload.message || 'No fue posible guardar los cambios.');
+                }
+
+                if (status instanceof HTMLElement) {
+                    status.textContent = payload.status || 'El Excel fue actualizado.';
+                    status.className = 'border-y border-emerald-200 bg-emerald-50 px-5 py-2 text-sm text-emerald-900';
+                    status.classList.remove('hidden');
+                }
+            } catch (error) {
+                if (status instanceof HTMLElement) {
+                    status.textContent = error instanceof Error ? error.message : 'No fue posible guardar el Excel.';
+                    status.className = 'border-y border-red-200 bg-red-50 px-5 py-2 text-sm text-red-900';
+                    status.classList.remove('hidden');
+                }
+            } finally {
+                saveButton.disabled = false;
+                saveButton.textContent = 'Guardar cambios';
+            }
+        });
+    });
+};
+
+const initializeCatalogSpreadsheetModal = (root = document) => {
+    const modal = root.querySelector('[data-catalog-modal]');
+
+    if (!(modal instanceof HTMLElement)) {
+        return;
+    }
+
+    const title = modal.querySelector('[data-catalog-modal-title]');
+    const loading = modal.querySelector('[data-catalog-modal-loading]');
+    const status = modal.querySelector('[data-catalog-modal-status]');
+    const grid = modal.querySelector('[data-catalog-grid]');
+    const gridHead = modal.querySelector('[data-catalog-grid-head]');
+    const gridBody = modal.querySelector('[data-catalog-grid-body]');
+    const saveButton = modal.querySelector('[data-catalog-modal-save]');
+    const closeButton = modal.querySelector('[data-catalog-modal-close]');
+    let updateUrl = null;
+    let originalRows = [];
+    let changedCells = new Map();
+
+    const setOpen = (isOpen) => {
+        modal.classList.toggle('hidden', !isOpen);
+        modal.classList.toggle('flex', isOpen);
+        modal.setAttribute('aria-hidden', String(!isOpen));
+        document.body.classList.toggle('overflow-hidden', isOpen);
+    };
+
+    const escapeText = (value) => String(value ?? '');
+
+    root.querySelectorAll('[data-catalog-preview-open]').forEach((button) => {
+        if (!(button instanceof HTMLElement) || button.dataset.catalogModalInitialized === 'true') {
+            return;
+        }
+
+        button.dataset.catalogModalInitialized = 'true';
+        button.addEventListener('click', async () => {
+            const previewUrl = button.dataset.catalogPreviewUrl;
+            updateUrl = button.dataset.catalogUpdateUrl ?? null;
+            changedCells = new Map();
+
+            if (!previewUrl) {
+                return;
+            }
+
+            setOpen(true);
+            loading?.classList.remove('hidden');
+            grid?.classList.add('hidden');
+            status?.classList.add('hidden');
+
+            try {
+                const response = await fetch(previewUrl, {
+                    headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                });
+
+                if (!response.ok) {
+                    throw new Error('No fue posible abrir el Excel seleccionado.');
+                }
+
+                const data = await response.json();
+                originalRows = Array.isArray(data.filas) ? data.filas : [];
+                if (title instanceof HTMLElement) {
+                    title.textContent = `${data.archivo?.nombre ?? 'Catálogo'} · ${data.hoja ?? 'Hoja 1'}`;
+                }
+
+                if (gridHead instanceof HTMLElement) gridHead.replaceChildren();
+                if (gridBody instanceof HTMLElement) gridBody.replaceChildren();
+
+                const columnCount = originalRows.reduce(
+                    (highest, row) => Math.max(highest, Array.isArray(row) ? row.length : 0),
+                    0,
+                );
+                const headerRow = originalRows[0] ?? [];
+
+                if (gridHead instanceof HTMLElement) {
+                    const headRow = document.createElement('tr');
+                    headRow.className = 'sticky top-0 z-10';
+                    const corner = document.createElement('th');
+                    corner.className = 'sticky left-0 z-20 border-b border-r border-gray-300 bg-slate-100 px-3 py-2 text-left text-xs text-gray-500';
+                    corner.textContent = '#';
+                    headRow.appendChild(corner);
+
+                    for (let column = 1; column <= columnCount; column += 1) {
+                        const cell = document.createElement('th');
+                        cell.className = 'border-b border-r border-gray-300 bg-slate-100 px-3 py-2 text-left text-xs font-semibold text-gray-700';
+                        cell.textContent = escapeText(headerRow[column - 1] ?? String.fromCharCode(64 + column));
+                        headRow.appendChild(cell);
+                    }
+
+                    gridHead.appendChild(headRow);
+                }
+
+                if (gridBody instanceof HTMLElement) {
+                    originalRows.forEach((row, rowIndex) => {
+                        if (rowIndex === 0) {
+                            return;
+                        }
+
+                        const tableRow = document.createElement('tr');
+                        const rowHeader = document.createElement('th');
+                        rowHeader.className = 'sticky left-0 z-[1] border-b border-r border-gray-300 bg-slate-100 px-3 py-2 text-left text-xs text-gray-500';
+                        rowHeader.textContent = String(rowIndex + 1);
+                        tableRow.appendChild(rowHeader);
+
+                        for (let columnIndex = 0; columnIndex < columnCount; columnIndex += 1) {
+                            const editable = document.createElement('td');
+                            editable.className = 'min-w-[9rem] border-b border-r border-gray-200 px-0 py-0';
+                            editable.contentEditable = 'true';
+                            editable.setAttribute('role', 'textbox');
+                            editable.dataset.row = String(rowIndex + 1);
+                            editable.dataset.column = String(columnIndex + 1);
+                            editable.textContent = escapeText(Array.isArray(row) ? row[columnIndex] : '');
+                            editable.classList.add('cursor-text', 'outline-none', 'transition', 'focus:bg-emerald-50');
+
+                            editable.addEventListener('input', () => {
+                                const rowNumber = Number(editable.dataset.row);
+                                const columnNumber = Number(editable.dataset.column);
+                                const key = `${rowNumber}:${columnNumber}`;
+                                const originalValue = escapeText(originalRows[rowNumber - 1]?.[columnNumber - 1]);
+
+                                if (editable.textContent === originalValue) {
+                                    changedCells.delete(key);
+                                    editable.classList.remove('bg-amber-50');
+                                } else {
+                                    changedCells.set(key, {
+                                        fila: rowNumber,
+                                        columna: columnNumber,
+                                        valor: editable.textContent,
+                                    });
+                                    editable.classList.add('bg-amber-50');
+                                }
+
+                                if (saveButton instanceof HTMLButtonElement) {
+                                    saveButton.disabled = changedCells.size === 0;
+                                    saveButton.classList.toggle('opacity-50', changedCells.size === 0);
+                                }
+                            });
+
+                            tableRow.appendChild(editable);
+                        }
+
+                        gridBody.appendChild(tableRow);
+                    });
+                }
+
+                loading?.classList.add('hidden');
+                grid?.classList.remove('hidden');
+
+                if (data.limitado && status instanceof HTMLElement) {
+                    status.textContent = 'Vista limitada a las primeras 500 filas y 50 columnas. Los cambios fuera de esta vista no se modificarán.';
+                    status.classList.remove('hidden');
+                }
+
+                if (saveButton instanceof HTMLButtonElement) {
+                    saveButton.disabled = true;
+                    saveButton.classList.add('opacity-50');
+                }
+            } catch (error) {
+                loading?.classList.add('hidden');
+                if (status instanceof HTMLElement) {
+                    status.textContent = error instanceof Error ? error.message : 'No fue posible cargar el Excel.';
+                    status.classList.remove('hidden');
+                }
+            }
+        });
+    });
+
+    closeButton?.addEventListener('click', () => setOpen(false));
+    modal.addEventListener('click', (event) => {
+        if (event.target === modal) {
+            setOpen(false);
+        }
+    });
+
+    saveButton?.addEventListener('click', async () => {
+        if (!updateUrl || changedCells.size === 0) {
+            return;
+        }
+
+        saveButton.disabled = true;
+        saveButton.textContent = 'Guardando...';
+
+        try {
+            const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content');
+            const response = await fetch(updateUrl, {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': token ?? '',
+                },
+                body: JSON.stringify({
+                    celdas: Array.from(changedCells.values()),
+                }),
+            });
+            const payload = await response.json();
+
+            if (!response.ok) {
+                throw new Error(payload.message || 'No fue posible guardar los cambios del Excel.');
+            }
+
+            if (status instanceof HTMLElement) {
+                status.textContent = payload.status || 'El Excel fue actualizado.';
+                status.className = 'border-b border-emerald-200 bg-emerald-50 px-5 py-2 text-sm text-emerald-900';
+                status.classList.remove('hidden');
+            }
+
+            window.setTimeout(() => window.location.reload(), 900);
+        } catch (error) {
+            if (status instanceof HTMLElement) {
+                status.textContent = error instanceof Error ? error.message : 'No fue posible guardar el Excel.';
+                status.className = 'border-b border-red-200 bg-red-50 px-5 py-2 text-sm text-red-900';
+                status.classList.remove('hidden');
+            }
+        } finally {
+            saveButton.disabled = false;
+            saveButton.textContent = 'Guardar cambios';
+        }
+    });
+};
+
+initializeCatalogInlineViewer();
+initializeCatalogSpreadsheetModal();
+initializeOfficeUploadCards();
+initializePdfUploadCards();
+document.addEventListener('app:content-updated', (event) => {
+    if (event.detail?.root instanceof HTMLElement) {
+        initializePdfUploadCards(event.detail.root);
+        initializeOfficeUploadCards(event.detail.root);
+        initializeCatalogInlineViewer(event.detail.root);
+        initializeCatalogSpreadsheetModal(event.detail.root);
+    }
+});
 
 document.addEventListener('submit', async (event) => {
     if (event.defaultPrevented || !(event.target instanceof HTMLFormElement)) {

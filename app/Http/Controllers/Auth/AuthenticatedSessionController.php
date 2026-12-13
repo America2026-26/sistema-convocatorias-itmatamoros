@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -36,11 +37,12 @@ class AuthenticatedSessionController extends Controller
         $authenticated = Auth::attempt([
             $field => $normalizedIdentifier,
             'password' => $credentials['password'],
+            'account_status' => User::ACCOUNT_STATUS_APPROVED,
         ]);
 
         if (! $authenticated) {
             throw ValidationException::withMessages([
-                'email' => 'Las credenciales proporcionadas no son válidas.',
+                'email' => 'No se pudo iniciar sesión. Revisa tus credenciales y confirma que tu cuenta ya haya sido aprobada.',
             ]);
         }
 

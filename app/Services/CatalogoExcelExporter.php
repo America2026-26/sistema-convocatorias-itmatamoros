@@ -22,7 +22,7 @@ class CatalogoExcelExporter
 
     public function downloadXlsx(CatalogoExcel $catalog): BinaryFileResponse|StreamedResponse
     {
-        $disk = Storage::disk('local');
+        $disk = Storage::disk($catalog->storage_disk ?: 'local');
         abort_unless($disk->exists($catalog->ruta_archivo), 404);
 
         $headers = [
@@ -102,7 +102,7 @@ class CatalogoExcelExporter
 
     private function loadWorkbook(CatalogoExcel $catalog, bool $readDataOnly = false): Spreadsheet
     {
-        $disk = Storage::disk('local');
+        $disk = Storage::disk($catalog->storage_disk ?: 'local');
         abort_unless($disk->exists($catalog->ruta_archivo), 404);
 
         $path = $disk->path($catalog->ruta_archivo);

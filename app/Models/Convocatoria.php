@@ -11,6 +11,12 @@ class Convocatoria extends Model
 {
     public const PUBLICATION_VALIDITY_DAYS = 60;
 
+    public const REVIEW_MIN_BUSINESS_DAYS = 15;
+
+    public const REVIEW_MAX_BUSINESS_DAYS = 30;
+
+    public const INCONFORMITY_NATURAL_DAYS = 10;
+
     public const TEACHING_POSITIONS = [
         'E3617' => 'Nivel 17 · ½ Tiempo (+6a9 hrs)',
         'E3717' => 'Nivel 17 · ¾ Tiempo (+6a9 hrs)',
@@ -133,10 +139,46 @@ class Convocatoria extends Model
             || $this->fecha_fin->startOfDay()->isBefore(today()->startOfDay());
     }
 
+    public function correctionEditingDeadline(): Carbon
+    {
+        return $this->fecha_fin->copy()->startOfDay()->subDays(2)->endOfDay();
+    }
+
+    public function acceptsEditingCorrections(): bool
+    {
+        return $this->isOpen()
+            && now()->lessThanOrEqualTo($this->correctionEditingDeadline());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function schedule(): array
+    {
+        $storedSchedule = data_get(
+            $this->detalles_especificos,
+            'cronograma',
+            [],
+        );
+
+        if (! is_array($storedSchedule)) {
+            return [];
+        }
+
+        return $storedSchedule;
+    }
+
     public function reviewerDeadline(): ?Carbon
     {
         if ($this->fecha_publicacion === null) {
             return null;
+        }
+
+        $storedDeadline = data_get($this->detalles_especificos, 'fecha_limite_dictamenes')
+            ?? data_get($this->detalles_especificos, 'fecha_fin_vigencia');
+
+        if (is_string($storedDeadline) && $storedDeadline !== '') {
+            return Carbon::parse($storedDeadline)->startOfDay();
         }
 
         $deadline = $this->fecha_publicacion->copy()->startOfDay();
@@ -186,11 +228,23 @@ class Convocatoria extends Model
     public function scopeVisibleToReviewer(Builder $query): Builder
     {
         $naturalCutoff = today()->subDays(self::PUBLICATION_VALIDITY_DAYS - 1)->toDateString();
+        $today = today()->toDateString();
 
         return $query
             ->whereNotNull('fecha_publicacion')
             ->where('estatus', '<>', 'Borrador')
-            ->whereDate('fecha_publicacion', '>=', $naturalCutoff);
+            ->where(function (Builder $query) use ($naturalCutoff, $today): void {
+                $query->whereDate('detalles_especificos->fecha_limite_dictamenes', '>=', $today)
+                    ->orWhere(function (Builder $query) use ($today): void {
+                        $query->whereNull('detalles_especificos->fecha_limite_dictamenes')
+                            ->whereDate('detalles_especificos->fecha_fin_vigencia', '>=', $today);
+                    })
+                    ->orWhere(function (Builder $query) use ($naturalCutoff): void {
+                        $query->whereNull('detalles_especificos->fecha_limite_dictamenes')
+                            ->whereNull('detalles_especificos->fecha_fin_vigencia')
+                            ->whereDate('fecha_publicacion', '>=', $naturalCutoff);
+                    });
+            });
     }
 
     /**

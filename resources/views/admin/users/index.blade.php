@@ -15,6 +15,11 @@
                 </p>
             </div>
             <div class="flex flex-col gap-2 sm:flex-row">
+                <a href="{{ route('admin.users.reviews.index') }}"
+                    class="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-950 transition hover:bg-amber-100">
+                    Revisar cuentas
+                    <span class="rounded-full bg-amber-200 px-2 py-0.5 text-xs">{{ $pendingAccountsCount }}</span>
+                </a>
                 <a href="{{ route('admin.postulaciones.index') }}"
                     class="inline-flex items-center justify-center rounded-lg border border-gray-300 px-4 py-2.5 text-sm font-semibold text-gray-700 transition hover:bg-gray-50">
                     Ver expedientes
@@ -49,6 +54,9 @@
                         <div class="min-w-0">
                             <h2 class="break-words font-semibold text-gray-900">{{ $user->name }}</h2>
                             <p class="mt-1 break-all text-sm text-gray-600">{{ $user->email }}</p>
+                            <span class="mt-2 inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $user->account_status === \App\Models\User::ACCOUNT_STATUS_PENDING ? 'bg-amber-100 text-amber-800' : ($user->account_status === \App\Models\User::ACCOUNT_STATUS_REJECTED ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800') }}">
+                                {{ $user->accountStatusLabel() }}
+                            </span>
                         </div>
                         <span class="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">
                             {{ $user->roleLabel() }}
@@ -73,7 +81,7 @@
                                 Editar
                             </a>
                             <form action="{{ route('admin.users.destroy', $user) }}" method="POST"
-                                onsubmit="return confirm('¿Eliminar la cuenta de {{ $user->name }}?')" class="sm:flex-1">
+                                onsubmit="return confirm('¿Eliminar esta cuenta?')" class="sm:flex-1">
                                 @csrf
                                 @method('DELETE')
                                 <button type="submit"
@@ -92,7 +100,7 @@
         </div>
 
         <div class="hidden overflow-x-auto rounded-xl border border-gray-200 bg-white shadow-sm lg:block">
-            <table class="w-full min-w-[760px] text-left text-sm">
+            <table class="w-full min-w-[920px] text-left text-sm">
                 <thead class="bg-gray-50 text-xs uppercase tracking-wide text-gray-600">
                     <tr>
                         <th scope="col" class="px-5 py-3">Nombre</th>
@@ -100,6 +108,7 @@
                         <th scope="col" class="px-5 py-3">Rol</th>
                         <th scope="col" class="px-5 py-3">Tipo de perfil</th>
                         <th scope="col" class="px-5 py-3">Clave o plaza</th>
+                        <th scope="col" class="px-5 py-3">Estado</th>
                         @if (auth()->user()->isAdmin())
                             <th scope="col" class="px-5 py-3 text-right">Acciones</th>
                         @endif
@@ -113,13 +122,18 @@
                             <td class="px-5 py-4 text-gray-700">{{ $user->roleLabel() }}</td>
                             <td class="px-5 py-4 text-gray-700">{{ $user->tipo_usuario ?? '—' }}</td>
                             <td class="px-5 py-4 text-gray-700">{{ $user->clave_presupuestal ?? $user->plaza_jornada ?? '—' }}</td>
+                            <td class="px-5 py-4">
+                                <span class="inline-flex rounded-full px-2.5 py-1 text-xs font-semibold {{ $user->account_status === \App\Models\User::ACCOUNT_STATUS_PENDING ? 'bg-amber-100 text-amber-800' : ($user->account_status === \App\Models\User::ACCOUNT_STATUS_REJECTED ? 'bg-red-100 text-red-800' : 'bg-emerald-100 text-emerald-800') }}">
+                                    {{ $user->accountStatusLabel() }}
+                                </span>
+                            </td>
                             @if (auth()->user()->isAdmin())
                                 <td class="px-5 py-4">
                                     <div class="flex justify-end gap-3">
                                         <a href="{{ route('admin.users.edit', $user) }}"
                                             class="font-semibold text-rose-900 hover:underline">Editar</a>
                                         <form action="{{ route('admin.users.destroy', $user) }}" method="POST"
-                                            onsubmit="return confirm('¿Eliminar la cuenta de {{ $user->name }}?')">
+                                            onsubmit="return confirm('¿Eliminar esta cuenta?')">
                                             @csrf
                                             @method('DELETE')
                                             <button type="submit" class="font-semibold text-red-700 hover:underline">Eliminar</button>
@@ -130,7 +144,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="{{ auth()->user()->isAdmin() ? 5 : 4 }}" class="px-5 py-8 text-center text-gray-500">
+                            <td colspan="{{ auth()->user()->isAdmin() ? 7 : 6 }}" class="px-5 py-8 text-center text-gray-500">
                                 Todavía no hay cuentas registradas.
                             </td>
                         </tr>

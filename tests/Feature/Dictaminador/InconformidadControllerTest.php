@@ -19,6 +19,7 @@ class InconformidadControllerTest extends TestCase
     public function test_reviewer_can_rectify_a_preliminary_decision_and_publish_a_signed_definitive_result(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create([
@@ -80,7 +81,8 @@ class InconformidadControllerTest extends TestCase
         $this->assertSame($reviewer->id, $postulacion->resultado_definitivo_revisado_por);
         $this->assertNotNull($postulacion->resultado_definitivo_en);
         Storage::disk('local')->assertExists($originalResultPath);
-        Storage::disk('local')->assertExists($inconformidad->documento_resolucion_path);
+        $this->assertSame('onedrive_sync', $inconformidad->documento_resolucion_storage_disk);
+        Storage::disk('onedrive_sync')->assertExists($inconformidad->documento_resolucion_path);
         $this->assertDatabaseHas('notifications', [
             'notifiable_id' => $applicant->id,
             'type' => 'App\\Notifications\\PostulacionActualizada',
@@ -118,6 +120,7 @@ class InconformidadControllerTest extends TestCase
     public function test_procedent_appeal_can_only_exercise_a_process_requested_by_the_applicant(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria();
@@ -150,7 +153,7 @@ class InconformidadControllerTest extends TestCase
             Postulacion::FINAL_STATUS_NOT_APPROVED,
             $postulacion->refresh()->resultado_final,
         );
-        $this->assertSame([], Storage::disk('local')->allFiles('resultados-inconformidad'));
+        $this->assertSame([], Storage::disk('onedrive_sync')->allFiles('resultados-inconformidad'));
 
         $this->patch(route('dictaminador.inconformidades.resolve', $inconformidad), [
             'decision' => Inconformidad::STATUS_PROCEDENTE,
@@ -174,6 +177,7 @@ class InconformidadControllerTest extends TestCase
     public function test_reviewer_can_ratify_a_preliminary_decision_with_a_signed_definitive_result(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria();
@@ -208,7 +212,7 @@ class InconformidadControllerTest extends TestCase
         $this->assertSame($originalResultPath, $postulacion->documento_resultado_path);
         $this->assertNotNull($inconformidad->documento_resolucion_path);
         Storage::disk('local')->assertExists($originalResultPath);
-        Storage::disk('local')->assertExists($inconformidad->documento_resolucion_path);
+        Storage::disk('onedrive_sync')->assertExists($inconformidad->documento_resolucion_path);
         $this->assertDatabaseHas('notifications', [
             'notifiable_id' => $applicant->id,
             'type' => 'App\\Notifications\\PostulacionActualizada',
@@ -224,6 +228,7 @@ class InconformidadControllerTest extends TestCase
     public function test_procedent_appeal_can_leave_the_final_result_not_approved(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria();
@@ -257,6 +262,7 @@ class InconformidadControllerTest extends TestCase
     public function test_open_call_shows_the_commission_deadline_and_allows_late_resolution(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $this->travelTo('2026-01-22 12:00:00');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
@@ -288,6 +294,7 @@ class InconformidadControllerTest extends TestCase
     public function test_reviewer_cannot_benefit_an_appeal_after_all_positions_are_filled(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $alreadyApprovedApplicant = User::factory()->create(['role' => User::ROLE_USER]);
@@ -315,13 +322,14 @@ class InconformidadControllerTest extends TestCase
 
         $this->assertSame(Inconformidad::STATUS_PENDING, $inconformidad->refresh()->estatus);
         $this->assertSame(Postulacion::FINAL_STATUS_NOT_APPROVED, $postulacion->refresh()->resultado_final);
-        $this->assertSame([], Storage::disk('local')->allFiles('resultados-inconformidad'));
+        $this->assertSame([], Storage::disk('onedrive_sync')->allFiles('resultados-inconformidad'));
         $this->assertDatabaseCount('notifications', 0);
     }
 
     public function test_reviewer_can_benefit_an_appeal_when_the_convocatoria_has_an_unfilled_position(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $alreadyBenefitedApplicant = User::factory()->create(['role' => User::ROLE_USER]);
@@ -361,6 +369,7 @@ class InconformidadControllerTest extends TestCase
     public function test_a_procedent_appeal_can_rectify_reasons_without_approving_the_application(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $postulacion = $this->createRejectedPostulacion($applicant, $this->createConvocatoria());
@@ -383,7 +392,7 @@ class InconformidadControllerTest extends TestCase
             $postulacion->refresh()->resultado_final,
         );
         $this->assertSame(Inconformidad::STATUS_PROCEDENTE, $inconformidad->refresh()->estatus);
-        Storage::disk('local')->assertExists($inconformidad->documento_resolucion_path);
+        Storage::disk('onedrive_sync')->assertExists($inconformidad->documento_resolucion_path);
     }
 
     public function test_dashboard_links_to_the_pending_appeals_queue(): void
@@ -496,7 +505,7 @@ class InconformidadControllerTest extends TestCase
             'user_id' => $applicant->id,
             'estatus' => Postulacion::STATUS_APPROVED,
             'resultado_final' => Postulacion::FINAL_STATUS_NOT_APPROVED,
-            'resultado_revisado_en' => now(),
+            'resultado_revisado_en' => now()->subDays(11),
             'documento_resultado_path' => $resultPath,
             'documento_resultado_storage_disk' => $resultPath
                 ? Postulacion::DOCUMENT_STORAGE_DISK_LOCAL

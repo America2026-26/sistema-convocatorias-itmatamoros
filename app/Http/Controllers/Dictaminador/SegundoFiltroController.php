@@ -7,7 +7,10 @@ use App\Models\AuditLog;
 use App\Models\Convocatoria;
 use App\Models\Postulacion;
 use App\Notifications\PostulacionActualizada;
+use App\Services\ConvocatoriaScheduleService;
 use App\Services\OneDriveDocumentStorage;
+use App\Services\OneDriveStoragePaths;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -127,8 +130,12 @@ class SegundoFiltroController extends Controller
         );
     }
 
-    public function storeResult(Request $request, Postulacion $postulacion): RedirectResponse
-    {
+    public function storeResult(
+        Request $request,
+        Postulacion $postulacion,
+        OneDriveStoragePaths $storagePaths,
+        ConvocatoriaScheduleService $scheduleService,
+    ): RedirectResponse {
         $postulacion->loadMissing('convocatoria');
         abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
 
@@ -151,9 +158,14 @@ class SegundoFiltroController extends Controller
         }
 
         $data = $request->validate($rules);
+        $path = $storagePaths->postulacionResult(
+            $postulacion,
+            'preliminar',
+            'Resultado-'.$postulacion->id.'-'.Str::uuid().'.pdf',
+        );
         $path = $this->storePdf(
             $data['documento_resultado'],
-            'resultado-postulacion-'.$postulacion->id.'-'.Str::uuid().'.pdf',
+            $path,
         );
 
         try {
@@ -163,6 +175,7 @@ class SegundoFiltroController extends Controller
                 $data['resultado_final'],
                 $path,
                 $data['proceso_ejercido'] ?? null,
+                $scheduleService,
             );
         } catch (Throwable $exception) {
             $this->cleanupPdf($path);
@@ -179,21 +192,30 @@ class SegundoFiltroController extends Controller
             ->with('status', $statusMessage);
     }
 
-    public function storeDefinitiveResult(Request $request, Postulacion $postulacion): RedirectResponse
-    {
+    public function storeDefinitiveResult(
+        Request $request,
+        Postulacion $postulacion,
+        OneDriveStoragePaths $storagePaths,
+        ConvocatoriaScheduleService $scheduleService,
+    ): RedirectResponse {
         $postulacion->loadMissing('convocatoria');
         abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
 
         $data = $request->validate([
             'documento_resultado' => ['required', 'file', 'mimes:pdf', 'extensions:pdf', 'max:10240'],
         ]);
+        $path = $storagePaths->postulacionResult(
+            $postulacion,
+            'definitivo',
+            'Resultado-definitivo-'.$postulacion->id.'-'.Str::uuid().'.pdf',
+        );
         $path = $this->storePdf(
             $data['documento_resultado'],
-            'resultado-definitivo-postulacion-'.$postulacion->id.'-'.Str::uuid().'.pdf',
+            $path,
         );
 
         try {
-            $this->recordDefinitiveResult($request, $postulacion, $path);
+            $this->recordDefinitiveResult($request, $postulacion, $path, $scheduleService);
         } catch (Throwable $exception) {
             $this->cleanupPdf($path);
 
@@ -211,8 +233,9 @@ class SegundoFiltroController extends Controller
         string $resultadoFinal,
         string $path,
         ?string $procesoEjercido,
+        ConvocatoriaScheduleService $scheduleService,
     ): void {
-        DB::transaction(function () use ($request, $postulacion, $resultadoFinal, $path, $procesoEjercido): void {
+        DB::transaction(function () use ($request, $postulacion, $resultadoFinal, $path, $procesoEjercido, $scheduleService): void {
             $convocatoria = Convocatoria::query()
                 ->lockForUpdate()
                 ->findOrFail($postulacion->convocatoria_id);
@@ -225,6 +248,33 @@ class SegundoFiltroController extends Controller
             if (! $convocatoria->isClosed()) {
                 throw ValidationException::withMessages([
                     'convocatoria' => 'El segundo filtro estará disponible al cierre de la convocatoria.',
+                ]);
+            }
+
+            $preliminaryDeadline = $scheduleService->calculate(
+                $convocatoria,
+                now(),
+            );
+            $preliminaryMinimum = Carbon::parse($preliminaryDeadline['fecha_preliminar_minima'])->startOfDay();
+            $preliminaryMaximum = Carbon::parse($preliminaryDeadline['fecha_preliminar_maxima'])->startOfDay();
+            $globalLimit = Carbon::parse($preliminaryDeadline['fecha_limite_global'])->startOfDay();
+            $today = today()->startOfDay();
+
+            if ($today->greaterThan($globalLimit)) {
+                throw ValidationException::withMessages([
+                    'resultado_final' => 'El dictamen preliminar no puede emitirse después de los 60 días naturales desde la publicación.',
+                ]);
+            }
+
+            if ($today->lessThan($preliminaryMinimum)) {
+                throw ValidationException::withMessages([
+                    'resultado_final' => 'El dictamen preliminar no puede emitirse antes de los 15 días hábiles posteriores al cierre de recepción.',
+                ]);
+            }
+
+            if ($today->greaterThan($preliminaryMaximum)) {
+                throw ValidationException::withMessages([
+                    'resultado_final' => 'El dictamen preliminar no puede emitirse después de los 30 días hábiles posteriores al cierre de recepción.',
                 ]);
             }
 
@@ -247,7 +297,7 @@ class SegundoFiltroController extends Controller
                 }
             }
 
-            $this->saveResult($request, $postulacion, $resultadoFinal, $path, $procesoEjercido);
+            $this->saveResult($request, $postulacion, $resultadoFinal, $path, $procesoEjercido, $scheduleService);
         });
     }
 
@@ -257,6 +307,7 @@ class SegundoFiltroController extends Controller
         string $resultadoFinal,
         string $path,
         ?string $procesoEjercido,
+        ConvocatoriaScheduleService $scheduleService,
     ): void {
         $information = $postulacion->informacion ?? [];
 
@@ -270,14 +321,14 @@ class SegundoFiltroController extends Controller
         $postulacion->update([
             'resultado_final' => $resultadoFinal,
             'documento_resultado_path' => $path,
-            'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+            'documento_resultado_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
             'resultado_revisado_por' => $request->user()->id,
             'resultado_revisado_en' => $resultedAt,
             'documento_resultado_definitivo_path' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
                 ? $path
                 : null,
             'documento_resultado_definitivo_storage_disk' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
-                ? Postulacion::DOCUMENT_STORAGE_DISK_LOCAL
+                ? Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC
                 : null,
             'resultado_definitivo_revisado_por' => $resultadoFinal === Postulacion::FINAL_STATUS_APPROVED
                 ? $request->user()->id
@@ -287,6 +338,16 @@ class SegundoFiltroController extends Controller
                 : null,
             'informacion' => $information,
         ]);
+
+        $convocatoria = $postulacion->convocatoria()->first();
+        if ($convocatoria) {
+            $details = $convocatoria->detalles_especificos ?? [];
+            $details['cronograma'] = $scheduleService->calculate(
+                $convocatoria,
+                $resultedAt,
+            );
+            $convocatoria->update(['detalles_especificos' => $details]);
+        }
 
         $applicant = $postulacion->user;
         abort_unless($applicant, 404);
@@ -314,8 +375,9 @@ class SegundoFiltroController extends Controller
         Request $request,
         Postulacion $postulacion,
         string $path,
+        ConvocatoriaScheduleService $scheduleService,
     ): void {
-        DB::transaction(function () use ($request, $postulacion, $path): void {
+        DB::transaction(function () use ($request, $postulacion, $path, $scheduleService): void {
             $convocatoria = Convocatoria::query()
                 ->lockForUpdate()
                 ->findOrFail($postulacion->convocatoria_id);
@@ -331,6 +393,19 @@ class SegundoFiltroController extends Controller
                 ]);
             }
 
+            $schedule = $scheduleService->calculate(
+                $convocatoria,
+                $postulacion->resultado_revisado_en,
+                now(),
+            );
+            $globalLimit = Carbon::parse($schedule['fecha_limite_global'])->startOfDay();
+
+            if (today()->greaterThan($globalLimit)) {
+                throw ValidationException::withMessages([
+                    'documento_resultado' => 'El dictamen definitivo no puede registrarse después de los 60 días naturales desde la publicación.',
+                ]);
+            }
+
             if (! $postulacion->awaitsDefinitiveResult()) {
                 throw ValidationException::withMessages([
                     'postulacion' => 'Este expediente no está pendiente de dictamen definitivo sin inconformidad.',
@@ -340,9 +415,21 @@ class SegundoFiltroController extends Controller
             $finalizedAt = now();
             $postulacion->update([
                 'documento_resultado_definitivo_path' => $path,
-                'documento_resultado_definitivo_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+                'documento_resultado_definitivo_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
                 'resultado_definitivo_revisado_por' => $request->user()->id,
                 'resultado_definitivo_en' => $finalizedAt,
+            ]);
+
+            $details = $convocatoria->detalles_especificos ?? [];
+            $preliminaryDate = $postulacion->resultado_revisado_en;
+            $details['cronograma'] = $scheduleService->calculate(
+                $convocatoria,
+                $preliminaryDate,
+                $finalizedAt,
+            );
+            $convocatoria->update([
+                'estatus' => 'Cerrada',
+                'detalles_especificos' => $details,
             ]);
 
             $applicant = $postulacion->user;
@@ -362,9 +449,13 @@ class SegundoFiltroController extends Controller
         });
     }
 
-    private function storePdf(UploadedFile $file, string $filename): string
+    private function storePdf(UploadedFile $file, string $path): string
     {
-        $path = $file->storeAs('dictamenes', $filename, 'local');
+        $path = $file->storeAs(
+            dirname($path),
+            basename($path),
+            Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
+        );
 
         if (! is_string($path) || $path === '') {
             throw new RuntimeException('No se pudo guardar el PDF del resultado.');
@@ -376,7 +467,7 @@ class SegundoFiltroController extends Controller
     private function cleanupPdf(string $path): void
     {
         try {
-            if (! Storage::disk('local')->delete($path)) {
+            if (! Storage::disk(Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC)->delete($path)) {
                 Log::warning('No se pudo limpiar un PDF temporal de dictaminación.', ['path' => $path]);
             }
         } catch (Throwable $exception) {

@@ -43,18 +43,23 @@ class CalendarioEventoController extends Controller
     }
 
     /**
-     * @return array{titulo: string, fecha: string, descripcion?: string|null, mes?: string|null}
+     * @return array{titulo: string, fecha: string, es_no_laborable: bool, descripcion?: string|null, mes?: string|null}
      */
     private function validateEvent(Request $request): array
     {
-        return $request->validate([
+        $validated = $request->validate([
             'titulo' => ['required', 'string', 'max:150'],
             'fecha' => ['required', 'date_format:Y-m-d', 'after_or_equal:today'],
+            'es_no_laborable' => ['sometimes', 'boolean'],
             'descripcion' => ['nullable', 'string', 'max:2000'],
             'mes' => ['nullable', 'date_format:Y-m'],
         ], [
             'fecha.after_or_equal' => 'La fecha del evento no puede ser anterior a hoy.',
         ]);
+
+        $validated['es_no_laborable'] = $request->boolean('es_no_laborable');
+
+        return $validated;
     }
 
     private function calendarResponse(Request $request, ?string $month, string $message): RedirectResponse|JsonResponse

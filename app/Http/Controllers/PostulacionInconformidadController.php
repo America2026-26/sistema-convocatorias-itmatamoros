@@ -7,6 +7,7 @@ use App\Models\Inconformidad;
 use App\Models\Postulacion;
 use App\Models\User;
 use App\Notifications\InconformidadActualizada;
+use App\Services\OneDriveStoragePaths;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -14,14 +15,18 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 use Throwable;
 
 class PostulacionInconformidadController extends Controller
 {
-    public function store(Request $request, Postulacion $postulacion): RedirectResponse
-    {
+    public function store(
+        Request $request,
+        Postulacion $postulacion,
+        OneDriveStoragePaths $storagePaths,
+    ): RedirectResponse {
         abort_unless($request->user()->role === User::ROLE_USER, 403);
         abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
 
@@ -30,7 +35,15 @@ class PostulacionInconformidadController extends Controller
             'documento' => ['required', 'file', 'mimes:pdf', 'extensions:pdf', 'max:10240'],
         ]);
 
-        $path = $validated['documento']->store('inconformidades/'.$postulacion->id, 'local');
+        $path = $storagePaths->inconformidadDocument(
+            $postulacion,
+            'Escrito-'.Str::uuid().'.pdf',
+        );
+        $path = $validated['documento']->storeAs(
+            dirname($path),
+            basename($path),
+            Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
+        );
 
         if (! is_string($path) || $path === '') {
             throw new RuntimeException('No se pudo guardar el PDF de inconformidad.');
@@ -65,7 +78,7 @@ class PostulacionInconformidadController extends Controller
                 $inconformidad = $postulacion->inconformidad()->create([
                     'motivo' => $validated['motivo'],
                     'documento_path' => $path,
-                    'documento_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+                    'documento_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
                     'estatus' => Inconformidad::STATUS_PENDING,
                     'resultado_original' => $postulacion->resultado_final,
                     'documento_resultado_original_path' => $postulacion->documento_resultado_path,
@@ -119,7 +132,7 @@ class PostulacionInconformidadController extends Controller
     private function cleanupPdf(string $path): void
     {
         try {
-            if (! Storage::disk('local')->delete($path)) {
+            if (! Storage::disk(Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC)->delete($path)) {
                 Log::warning('No se pudo limpiar un PDF de inconformidad temporal.', ['path' => $path]);
             }
         } catch (Throwable $exception) {

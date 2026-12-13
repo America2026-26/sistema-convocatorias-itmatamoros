@@ -8,6 +8,7 @@ use App\Http\Controllers\Admin\ConvocatoriaPlantillaController;
 use App\Http\Controllers\Admin\InconformidadController as AdminInconformidadController;
 use App\Http\Controllers\Admin\PostulacionController as AdminPostulacionController;
 use App\Http\Controllers\Admin\ReportController as AdminReportController;
+use App\Http\Controllers\Admin\UserReviewController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\RegisteredUserController;
 use App\Http\Controllers\CalendarioController;
@@ -195,6 +196,8 @@ Route::middleware('auth')->group(function () {
             ->name('convocatoria-plantillas.guide');
         Route::get('/plantillas-convocatoria/{plantilla}/docx', [ConvocatoriaPlantillaController::class, 'downloadDocx'])
             ->name('convocatoria-plantillas.docx');
+        Route::get('/plantillas-convocatoria/{plantilla}/abrir', [ConvocatoriaPlantillaController::class, 'openInWord'])
+            ->name('convocatoria-plantillas.open-word');
         Route::get('/plantillas-convocatoria/{plantilla}/pdf', [ConvocatoriaPlantillaController::class, 'downloadPdf'])
             ->name('convocatoria-plantillas.pdf');
         Route::get('/informacion-complementaria', [CatalogoExcelController::class, 'index'])
@@ -215,15 +218,27 @@ Route::middleware('auth')->group(function () {
             ->name('catalogos-excel.plazas.lookup');
         Route::get('/informacion-complementaria/{archivo}/xlsx', [CatalogoExcelController::class, 'downloadXlsx'])
             ->name('catalogos-excel.xlsx');
+        Route::get('/informacion-complementaria/{archivo}/abrir', [CatalogoExcelController::class, 'openInExcel'])
+            ->name('catalogos-excel.open-excel');
+        Route::get('/informacion-complementaria/{archivo}/vista', [CatalogoExcelController::class, 'preview'])
+            ->name('catalogos-excel.preview');
+        Route::post('/informacion-complementaria/{archivo}/editar', [CatalogoExcelController::class, 'updateSpreadsheet'])
+            ->name('catalogos-excel.update');
         Route::get('/informacion-complementaria/{archivo}/pdf', [CatalogoExcelController::class, 'downloadPdf'])
             ->name('catalogos-excel.pdf');
         Route::get('/informacion-complementaria/{archivo}/descargar', [CatalogoExcelController::class, 'download'])
             ->name('catalogos-excel.download');
         Route::get('/convocatorias/sugerencia-numero', [AdminConvocatoriaController::class, 'numberSuggestion'])
             ->name('convocatorias.number-suggestion');
+        Route::get('/convocatorias/{convocatoria}/pdf/vista-previa', [AdminConvocatoriaController::class, 'previewPdf'])
+            ->name('convocatorias.preview-pdf');
         Route::resource('convocatorias', AdminConvocatoriaController::class)
             ->except('show');
         Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
+        Route::get('/users/revision', [UserReviewController::class, 'index'])
+            ->name('users.reviews.index');
+        Route::patch('/users/{user}/revision', [UserReviewController::class, 'update'])
+            ->name('users.reviews.update');
         Route::resource('users', AdminUserController::class)
             ->except(['index', 'show'])
             ->middleware('role:'.User::ROLE_ADMIN);
@@ -243,8 +258,14 @@ Route::middleware('auth')->group(function () {
             ->name('inconformidades.resolution');
         Route::post('/expedientes/{postulacion}/devolver', [AdminPostulacionController::class, 'returnForEditing'])
             ->name('postulaciones.return-for-editing');
-        Route::get('/expedientes/{postulacion}/documentos/{documento}', [PostulacionDocumentoController::class, 'show'])
+        Route::patch('/expedientes/{postulacion}/aprobar-administrativamente', [AdminPostulacionController::class, 'approveForDictaminador'])
+            ->name('postulaciones.approve-administratively');
+        Route::patch('/expedientes/{postulacion}/rechazar-administrativamente', [AdminPostulacionController::class, 'rejectForDictaminador'])
+            ->name('postulaciones.reject-administratively');
+        Route::get('/expedientes/{postulacion}/documentos/{documento}', [PostulacionDocumentoController::class, 'showForAdministrativeStaff'])
             ->name('postulaciones.documento-requerido');
+        Route::get('/expedientes/{postulacion}/versiones/{version}/documentos/{clave}', [PostulacionDocumentoController::class, 'showVersionForAdministrativeStaff'])
+            ->name('postulaciones.version-documento');
         Route::get('/expedientes/{postulacion}/inconformidad-documento', [PostulacionInconformidadDocumentoController::class, 'show'])
             ->name('postulaciones.inconformidades.documento');
         Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('audit-logs.index');

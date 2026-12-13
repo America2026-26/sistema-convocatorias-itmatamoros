@@ -23,18 +23,12 @@
     $defaultEnd = old('fecha_fin', $convocatoria?->fecha_fin?->format('Y-m-d') ?? '');
     $publicationDate = $convocatoria?->fecha_publicacion?->format('Y-m-d') ?? now()->format('Y-m-d');
     $publicationValidityDays = \App\Models\Convocatoria::PUBLICATION_VALIDITY_DAYS;
-    $automaticReviewDeadline = \Carbon\Carbon::parse(old('fecha_publicacion', $publicationDate))
-        ->startOfDay()
-        ->addDays($publicationValidityDays - 1);
     $globalDeadline = $convocatoria?->reviewerDeadline()
-        ?? now()->startOfDay()->addDays($publicationValidityDays - 1);
+        ?? $automaticReviewDeadline;
     $isAutomaticTeachingCreation = ! $isEditing
         && $tipoPersonal === 'Docente'
         && $tipoConcurso === 'Abierta';
-    $automaticClosingDate = \Carbon\Carbon::parse(old('fecha_publicacion', $publicationDate))
-        ->startOfDay()
-        ->addWeekdays(10)
-        ->format('Y-m-d');
+    $automaticClosingDate = old('fecha_fin', $automaticClosingDate);
     $nonTeachingScheduleBaseDate = \Carbon\Carbon::parse(old('fecha_fin', $automaticClosingDate))
         ->startOfDay();
     $nonTeachingScheduleDateFields = [
@@ -63,6 +57,7 @@
     data-number-initial-suggestion="{{ $convocatoria?->numero_convocatoria ?? $numberSuggestionValue }}"
     data-publication-date="{{ $publicationDate }}"
     data-publication-validity-days="{{ $publicationValidityDays }}"
+    data-non-working-dates="{{ json_encode($nonWorkingDates) }}"
     @if (! $isEdit) data-auto-close-end @endif
     @if (! $isEditing) data-publication-driven-creation @endif
     @if ($isEdit) data-editing-convocatoria @endif
@@ -145,8 +140,8 @@
                     <div>
                         <label for="fecha_fin" class="mb-1 block text-sm font-semibold text-gray-700">Fecha de cierre</label>
                         <input id="fecha_fin" type="date" name="fecha_fin"
-                            value="{{ old('fecha_fin', $automaticClosingDate) }}"
-                            min="{{ \Carbon\Carbon::parse(old('fecha_publicacion', $publicationDate))->addWeekdays(10)->format('Y-m-d') }}"
+                            value="{{ $automaticClosingDate }}"
+                            min="{{ $automaticClosingDate }}"
                             required data-auto-publication-end
                             class="{{ $controlClasses }}">
                         <p class="mt-1 text-xs leading-5 text-gray-600">Se calcula automáticamente a 10 días hábiles de la publicación, pero puedes modificarla.</p>
@@ -209,6 +204,47 @@
             <span data-automatic-review-deadline>{{ $initialFinalizationDate->format('d/m/Y') }}</span>
         </p>
     </div>
+
+    <section class="rounded-xl border border-sky-200 bg-sky-50 p-4" aria-labelledby="process-schedule-heading">
+        <h2 id="process-schedule-heading" class="font-bold text-sky-950">Cronograma obligatorio del proceso</h2>
+        <p class="mt-1 text-sm text-sky-900">
+            Recepción, revisión y resultados deben finalizar dentro de los 60 días naturales desde la publicación.
+        </p>
+        <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+            <div class="rounded-lg bg-white p-3">
+                <dt class="text-xs font-semibold text-gray-500">Recepción</dt>
+                <dd class="mt-1 font-semibold text-gray-900" data-schedule-reception>
+                    {{ $initialReceptionStart ? \Carbon\Carbon::parse($initialReceptionStart)->format('d/m/Y') : '' }}
+                    al {{ \Carbon\Carbon::parse($initialReceptionEnd)->format('d/m/Y') }}
+                </dd>
+            </div>
+            <div class="rounded-lg bg-white p-3">
+                <dt class="text-xs font-semibold text-gray-500">Inicio de revisión</dt>
+                <dd class="mt-1 font-semibold text-gray-900" data-schedule-review-start>
+                    {{ \Carbon\Carbon::parse($initialReceptionEnd)->copy()->addDay()->isWeekend()
+                        ? \Carbon\Carbon::parse($initialReceptionEnd)->copy()->addWeekday()->format('d/m/Y')
+                        : \Carbon\Carbon::parse($initialReceptionEnd)->copy()->addDay()->format('d/m/Y') }}
+                </dd>
+            </div>
+            <div class="rounded-lg bg-white p-3">
+                <dt class="text-xs font-semibold text-gray-500">Dictamen preliminar</dt>
+                <dd class="mt-1 font-semibold text-gray-900" data-schedule-preliminary>
+                    Ventana de 15 a 30 días hábiles
+                </dd>
+            </div>
+            <div class="rounded-lg bg-white p-3">
+                <dt class="text-xs font-semibold text-gray-500">Inconformidad</dt>
+                <dd class="mt-1 font-semibold text-gray-900" data-schedule-inconformity>10 días naturales después del preliminar</dd>
+            </div>
+            <div class="rounded-lg bg-white p-3 sm:col-span-2">
+                <dt class="text-xs font-semibold text-gray-500">Fecha límite global</dt>
+                <dd class="mt-1 font-bold text-gray-950" data-schedule-global>
+                    {{ $initialFinalizationDate->format('d/m/Y') }}
+                    <span class="font-normal text-gray-600">(60 días naturales desde la publicación)</span>
+                </dd>
+            </div>
+        </dl>
+    </section>
 
     <fieldset class="space-y-3 rounded-lg border border-gray-200 p-4">
         <legend class="px-2 text-base font-semibold text-gray-900">Horarios de recepción de documentos</legend>
@@ -442,7 +478,7 @@
             <div>
                 <label for="detalles_fecha_fin_vigencia_docente" class="mb-1 block text-sm font-semibold text-gray-700">Fecha fin de vigencia</label>
                 <input id="detalles_fecha_fin_vigencia_docente" type="date" name="detalles[fecha_fin_vigencia]"
-                    value="{{ old('detalles.fecha_fin_vigencia', $details['fecha_fin_vigencia'] ?? now()->addDays($publicationValidityDays - 1)->format('Y-m-d')) }}"
+                    value="{{ old('detalles.fecha_fin_vigencia', $details['fecha_fin_vigencia'] ?? $automaticReviewDeadline->format('Y-m-d')) }}"
                     required class="{{ $controlClasses }}">
             </div>
             <div>
@@ -601,7 +637,7 @@
             <div>
                 <label for="detalles_fecha_fin_vigencia_no_docente" class="mb-1 block text-sm font-semibold text-gray-700">Fecha fin de vigencia</label>
                 <input id="detalles_fecha_fin_vigencia_no_docente" type="date" name="detalles[fecha_fin_vigencia]"
-                    value="{{ old('detalles.fecha_fin_vigencia', $details['fecha_fin_vigencia'] ?? now()->addDays($publicationValidityDays - 1)->format('Y-m-d')) }}"
+                    value="{{ old('detalles.fecha_fin_vigencia', $details['fecha_fin_vigencia'] ?? $automaticReviewDeadline->format('Y-m-d')) }}"
                     required class="{{ $controlClasses }}">
             </div>
             <div>

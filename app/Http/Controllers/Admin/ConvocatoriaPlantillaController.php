@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\ConvocatoriaPlantilla;
 use App\Services\LibreOfficeDocxPdfConverter;
+use App\Services\OneDriveDocumentStorage;
+use App\Services\OneDriveStoragePaths;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -125,7 +127,7 @@ class ConvocatoriaPlantillaController extends Controller
         ];
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, OneDriveStoragePaths $storagePaths): RedirectResponse
     {
         $data = $request->validate([
             'tipo_concurso' => ['required', Rule::in(ConvocatoriaPlantilla::TYPES)],
@@ -134,10 +136,14 @@ class ConvocatoriaPlantillaController extends Controller
 
         $file = $data['documento'];
         $originalName = mb_substr($file->getClientOriginalName(), 0, 255);
+        $path = $storagePaths->convocatoriaTemplate(
+            $data['tipo_concurso'],
+            (string) Str::uuid(),
+        );
         $path = $file->storeAs(
-            'convocatoria-plantillas',
-            Str::uuid().'.docx',
-            'local',
+            dirname($path),
+            basename($path),
+            OneDriveDocumentStorage::SYNC_DISK,
         );
 
         if ($path === false) {
@@ -161,6 +167,7 @@ class ConvocatoriaPlantillaController extends Controller
                     'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
                     'archivo_nombre' => $originalName,
                     'archivo_path' => $path,
+                    'storage_disk' => OneDriveDocumentStorage::SYNC_DISK,
                     'es_actual' => true,
                     'publicado_por' => $request->user()->id,
                 ]);
@@ -174,7 +181,7 @@ class ConvocatoriaPlantillaController extends Controller
                 return $plantilla;
             });
         } catch (Throwable $exception) {
-            if (! Storage::disk('local')->delete($path)) {
+            if (! Storage::disk(OneDriveDocumentStorage::SYNC_DISK)->delete($path)) {
                 Log::error('No se pudo eliminar un DOCX de plantilla tras fallar su publicación.', [
                     'path' => $path,
                 ]);
@@ -191,16 +198,16 @@ class ConvocatoriaPlantillaController extends Controller
     {
         abort_unless($plantilla->isUploadedDocx(), 404);
 
-        $disk = Storage::disk('local');
         $wasCurrent = false;
 
-        DB::transaction(function () use ($request, $plantilla, $disk, &$wasCurrent): void {
+        DB::transaction(function () use ($request, $plantilla, &$wasCurrent): void {
             ConvocatoriaPlantilla::query()
                 ->where('tipo_concurso', $plantilla->tipo_concurso)
                 ->lockForUpdate()
                 ->get(['id']);
             $plantilla = ConvocatoriaPlantilla::query()->lockForUpdate()->findOrFail($plantilla->id);
             abort_unless($plantilla->isUploadedDocx(), 404);
+            $disk = Storage::disk($plantilla->storage_disk ?: 'local');
 
             if (
                 $plantilla->archivo_path !== null
@@ -248,17 +255,56 @@ class ConvocatoriaPlantillaController extends Controller
     public function downloadDocx(ConvocatoriaPlantilla $plantilla): StreamedResponse
     {
         abort_unless($plantilla->isUploadedDocx(), 404);
+        $disk = Storage::disk($plantilla->storage_disk ?: 'local');
         abort_unless(
             $plantilla->archivo_path !== null
-                && Storage::disk('local')->exists($plantilla->archivo_path),
+                && $disk->exists($plantilla->archivo_path),
             404,
         );
 
-        return Storage::disk('local')->download(
+        return $disk->download(
             $plantilla->archivo_path,
             'plantilla-'.Str::slug($plantilla->tipo_concurso).'-'.$plantilla->created_at->format('Y-m').'.docx',
             ['Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
         );
+    }
+
+    public function openInWord(ConvocatoriaPlantilla $plantilla): RedirectResponse|BinaryFileResponse
+    {
+        abort_unless($plantilla->isUploadedDocx(), 404);
+        $disk = Storage::disk($plantilla->storage_disk ?: 'local');
+        abort_unless(
+            $plantilla->archivo_path !== null
+                && $disk->exists($plantilla->archivo_path),
+            404,
+        );
+
+        $webBaseUrl = config('services.onedrive.web_base_url');
+        if (is_string($webBaseUrl) && trim($webBaseUrl) !== '') {
+            $segments = array_map(
+                'rawurlencode',
+                array_values(array_filter(
+                    explode('/', str_replace('\\', '/', trim($plantilla->archivo_path, '/'))),
+                    static fn (string $segment): bool => $segment !== '',
+                )),
+            );
+
+            return redirect()->away(rtrim(trim($webBaseUrl), '/').'/'.implode('/', $segments));
+        }
+
+        $absoluteFileUrl = route('admin.convocatoria-plantillas.docx', $plantilla);
+        $desktopProtocol = 'ms-word:ofe|u|'.$absoluteFileUrl;
+
+        if (str_starts_with(config('app.url', ''), 'http://localhost') === false) {
+            return redirect()->away($desktopProtocol);
+        }
+
+        return response()->file($disk->path($plantilla->archivo_path), [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'Content-Disposition' => 'inline; filename="'.Str::ascii($plantilla->archivo_nombre).'"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ])->setPrivate();
     }
 
     public function downloadGuide(): StreamedResponse
@@ -286,7 +332,7 @@ class ConvocatoriaPlantillaController extends Controller
         ConvocatoriaPlantilla $plantilla,
         LibreOfficeDocxPdfConverter $pdfConverter,
     ): BinaryFileResponse {
-        $disk = Storage::disk('local');
+        $disk = Storage::disk($plantilla->storage_disk ?: 'local');
         abort_unless(
             $plantilla->archivo_path !== null
                 && $disk->exists($plantilla->archivo_path),

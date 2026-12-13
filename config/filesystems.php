@@ -38,6 +38,13 @@ return [
             'report' => false,
         ],
 
+        'onedrive_sync' => [
+            'driver' => 'local',
+            'root' => env('ONEDRIVE_SYNC_ROOT', storage_path('app/onedrive-sync')),
+            'throw' => true,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

@@ -41,6 +41,10 @@
                     </div>
                 @endif
 
+                <p class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+                    La cuenta quedará pendiente de aprobación. Recursos Humanos o administración revisará tus datos antes de habilitar el acceso.
+                </p>
+
                 <h2 class="border-b border-gray-100 pb-2 text-sm font-bold text-gray-900">1. Datos personales</h2>
                 <div>
                     <label for="nombre" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Nombre(s)</label>
@@ -96,12 +100,12 @@
                 </div>
 
                 <div>
-                    <label for="diagonal" class="mb-1 block text-xs font-semibold uppercase text-gray-700">Diagonal asignada</label>
-                    <input id="diagonal" name="diagonal" type="text" value="{{ old('diagonal') }}" maxlength="100"
+                    <label for="diagonal" class="mb-1 block text-xs font-semibold uppercase text-gray-700">Diagonal institucional</label>
+                    <input id="diagonal" name="diagonal" type="text" value="{{ old('diagonal') }}" minlength="6" maxlength="6"
                         required autocomplete="off"
                         class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-rose-900">
                     <p class="mt-1 text-xs leading-5 text-gray-500">
-                        La diagonal y tus datos personales deben coincidir con el catálogo de tu tipo de perfil.
+                        Debe contener exactamente 6 caracteres, ser única y pertenecer al catálogo del tipo de perfil seleccionado. Tus datos personales se revisarán manualmente.
                     </p>
                     @error('diagonal')
                         <p role="alert" class="mt-1 text-sm text-red-700">{{ $message }}</p>
@@ -143,7 +147,7 @@
                 </div>
 
                 <button type="submit" class="w-full bg-rose-900 hover:bg-rose-800 text-white font-semibold py-2.5 rounded-lg shadow-md transition duration-200 text-sm">
-                    Registrar Cuenta e Iniciar Sesión
+                    Enviar solicitud de registro
                 </button>
             </form>
 

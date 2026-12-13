@@ -54,6 +54,32 @@
             </article>
         </div>
 
+        @if (! empty($scheduleReminders))
+            <section class="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm sm:p-6"
+                aria-labelledby="schedule-reminders-heading">
+                <div>
+                    <h2 id="schedule-reminders-heading" class="text-lg font-bold text-sky-950">Recordatorio de fechas y dictámenes</h2>
+                    <p class="mt-1 text-sm text-sky-800">Cronograma recalculado dentro del límite máximo de 60 días naturales.</p>
+                </div>
+                <div class="mt-4 grid gap-3 lg:grid-cols-2">
+                    @foreach ($scheduleReminders as $reminder)
+                        <article @class([
+                            'rounded-xl border p-4',
+                            'border-red-200 bg-red-50' => $reminder['vencido'],
+                            'border-amber-200 bg-amber-50' => ! $reminder['vencido'],
+                        ])>
+                            <p class="text-xs font-semibold uppercase tracking-wide text-gray-600">{{ $reminder['nombre'] }}</p>
+                            <h3 class="mt-1 font-semibold text-gray-950">{{ $reminder['convocatoria']->titulo }}</h3>
+                            <p class="mt-1 text-sm text-gray-700">
+                                {{ $reminder['fecha']->format('d/m/Y') }}
+                                · {{ $reminder['vencido'] ? 'Fecha vencida' : abs($reminder['dias_restantes']).' días restantes' }}
+                            </p>
+                        </article>
+                    @endforeach
+                </div>
+            </section>
+        @endif
+
         <section class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6"
             aria-labelledby="activity-reports-heading">
             <div>

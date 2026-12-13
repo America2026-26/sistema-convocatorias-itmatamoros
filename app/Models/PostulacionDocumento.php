@@ -11,6 +11,8 @@ class PostulacionDocumento extends Model
 
     public const STORAGE_DISK_ONEDRIVE = 'onedrive';
 
+    public const STORAGE_DISK_ONEDRIVE_SYNC = 'onedrive_sync';
+
     protected $fillable = [
         'postulacion_id',
         'clave',

@@ -20,11 +20,15 @@ class ConvocatoriaDocxPdfGenerator
 {
     private const WORD_NAMESPACE = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
-    private const PDF_CACHE_VERSION = 1;
+    private const PDF_CACHE_VERSION = 2;
 
     private const PDF_CACHE_TTL_DAYS = 30;
 
-    public function __construct(private LibreOfficeDocxPdfConverter $pdfConverter) {}
+    public function __construct(
+        private LibreOfficeDocxPdfConverter $pdfConverter,
+        private BusinessDayCalendar $businessDays,
+        private OneDriveStoragePaths $storagePaths,
+    ) {}
 
     public function createFilledDocx(Convocatoria $convocatoria): string
     {
@@ -137,6 +141,32 @@ class ConvocatoriaDocxPdfGenerator
         }
 
         return $generatedPdfPath;
+    }
+
+    public function persistPdf(Convocatoria $convocatoria): string
+    {
+        $temporaryPdfPath = $this->generatePdf($convocatoria);
+        $pdfContents = file_get_contents($temporaryPdfPath);
+
+        try {
+            if (! is_string($pdfContents) || ! str_starts_with($pdfContents, '%PDF-')) {
+                throw new RuntimeException('No fue posible leer el PDF de la convocatoria para almacenarlo.');
+            }
+
+            $path = $this->pdfStoragePath($convocatoria);
+            if (! Storage::disk(OneDriveDocumentStorage::SYNC_DISK)->put($path, $pdfContents)) {
+                throw new RuntimeException('No fue posible guardar el PDF de la convocatoria en el almacenamiento sincronizado.');
+            }
+
+            return $path;
+        } finally {
+            $this->deleteTemporaryFile($temporaryPdfPath);
+        }
+    }
+
+    public function pdfStoragePath(Convocatoria $convocatoria): string
+    {
+        return $this->storagePaths->convocatoriaPdf($convocatoria);
     }
 
     public function hasTemplateAvailable(Convocatoria $convocatoria): bool
@@ -354,7 +384,9 @@ class ConvocatoriaDocxPdfGenerator
                 ?? ($convocatoria->tipo_concurso === ConvocatoriaPlantilla::TYPE_CLOSED
                     ? $closingDate
                     : ($details['fecha_limite_dictamenes']
-                        ?? $issueDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1))),
+                        ?? $this->businessDays
+                            ->naturalDeadline($issueDate, Convocatoria::PUBLICATION_VALIDITY_DAYS)
+                            ->toDateString())),
         );
         $receptionText = isset($details['lugar_recepcion']) || isset($details['horario_recepcion'])
             ? $this->detail(
@@ -423,7 +455,9 @@ class ConvocatoriaDocxPdfGenerator
         );
         $deadline = $details['fecha_limite_dictamenes']
             ?? $details['fecha_fin_vigencia']
-            ?? $issueDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1);
+            ?? $this->businessDays
+                ->naturalDeadline($issueDate, Convocatoria::PUBLICATION_VALIDITY_DAYS)
+                ->toDateString();
         $validityEnd = $details['fecha_fin_vigencia']
             ?? ($isClosed ? $convocatoria->fecha_fin : $deadline);
         $validityStart = $isClosed
@@ -434,7 +468,9 @@ class ConvocatoriaDocxPdfGenerator
                 ?? ($isClosed
                     ? $convocatoria->fecha_fin
                     : ($details['fecha_limite_dictamenes']
-                        ?? $issueDate->copy()->addDays(Convocatoria::PUBLICATION_VALIDITY_DAYS - 1))),
+                        ?? $this->businessDays
+                            ->naturalDeadline($issueDate, Convocatoria::PUBLICATION_VALIDITY_DAYS)
+                            ->toDateString())),
         );
         $validityPeriod = 'Del '.$this->formatSpanishDate($validityStart)
             .' al '.$this->formatSpanishDate($validityEnd);
@@ -913,7 +949,7 @@ class ConvocatoriaDocxPdfGenerator
 
         if ($template?->isUploadedDocx()) {
             $path = $template->archivo_path;
-            $disk = Storage::disk('local');
+            $disk = Storage::disk($template->storage_disk ?: 'local');
 
             if ($path === null || ! $disk->exists($path)) {
                 throw new RuntimeException(

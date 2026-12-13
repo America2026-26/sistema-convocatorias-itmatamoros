@@ -26,7 +26,7 @@ class PostulanteController extends Controller
             ->withCount([
                 'postulaciones',
                 'postulaciones as primer_filtro_pendientes_count' => fn ($query) => $query
-                    ->where('estatus', Postulacion::STATUS_PENDING),
+                    ->where('estatus', Postulacion::STATUS_ADMIN_APPROVED),
                 'postulaciones as segundo_filtro_pendientes_count' => fn ($query) => $query
                     ->where('estatus', Postulacion::STATUS_APPROVED)
                     ->whereNull('resultado_final'),
@@ -53,7 +53,7 @@ class PostulanteController extends Controller
         return view('dictaminador.postulantes.first-filter', [
             'convocatoria' => $convocatoria,
             'postulaciones' => $convocatoria->postulaciones()
-                ->where('estatus', Postulacion::STATUS_PENDING)
+                ->where('estatus', Postulacion::STATUS_ADMIN_APPROVED)
                 ->with('documentos')
                 ->orderBy('id')
                 ->paginate(15),
@@ -65,6 +65,7 @@ class PostulanteController extends Controller
         $postulacion->load('convocatoria');
         abort_unless($postulacion->convocatoria->isVisibleToReviewer(), 404);
         abort_unless($postulacion->convocatoria->isClosed(), 403);
+        abort_unless($postulacion->estatus === Postulacion::STATUS_ADMIN_APPROVED, 404);
 
         return view('dictaminador.postulantes.show', [
             'postulacion' => $postulacion->load('documentos'),
@@ -104,7 +105,7 @@ class PostulanteController extends Controller
                 ]);
             }
 
-            if ($postulacion->estatus !== Postulacion::STATUS_PENDING) {
+            if ($postulacion->estatus !== Postulacion::STATUS_ADMIN_APPROVED) {
                 throw ValidationException::withMessages([
                     'estatus' => 'Esta postulación ya fue revisada en el primer filtro.',
                 ]);

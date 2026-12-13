@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Notifications\NuevaPostulacion;
 use App\Notifications\SolicitudDevolucionPostulacion;
 use App\Services\OneDriveDocumentStorage;
+use App\Services\OneDriveStoragePaths;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -19,7 +20,6 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
-use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -70,6 +70,12 @@ class PostulacionController extends Controller
                 ]);
             }
 
+            if (! $convocatoria->acceptsEditingCorrections()) {
+                throw ValidationException::withMessages([
+                    'convocatoria' => 'El plazo de correcciones terminó dos días antes del cierre de recepción.',
+                ]);
+            }
+
             if ($postulacion->devolucion_solicitada_en !== null) {
                 throw ValidationException::withMessages([
                     'postulacion' => 'Ya enviaste una solicitud de corrección para este expediente.',
@@ -104,6 +110,7 @@ class PostulacionController extends Controller
 
         $postulacion->load('convocatoria');
         abort_unless($postulacion->convocatoria->isOpen(), 403);
+        abort_unless($postulacion->convocatoria->acceptsEditingCorrections(), 403);
         $postulacion->load('documentos');
 
         return view('postulaciones.edit', [
@@ -116,6 +123,7 @@ class PostulacionController extends Controller
         Request $request,
         Postulacion $postulacion,
         OneDriveDocumentStorage $documentStorage,
+        OneDriveStoragePaths $storagePaths,
     ): RedirectResponse {
         abort_unless($request->user()->role === User::ROLE_USER, 403);
         abort_unless((int) $postulacion->user_id === (int) $request->user()->getAuthIdentifier(), 404);
@@ -123,10 +131,17 @@ class PostulacionController extends Controller
 
         $convocatoria = $postulacion->convocatoria;
         abort_unless($convocatoria->isOpen(), 403);
+        abort_unless($convocatoria->acceptsEditingCorrections(), 403);
 
         $requirements = $convocatoria->applicantDocumentRequirements();
         $rules = [
             'informacion' => ['nullable', 'string', 'max:10000'],
+            'perfil' => ['nullable', 'array'],
+            'perfil.nombre_completo' => ['nullable', 'string', 'max:255'],
+            'perfil.clave_presupuestal' => ['nullable', 'string', 'max:100'],
+            'perfil.diagonal' => ['nullable', 'string', 'max:100'],
+            'perfil.email' => ['nullable', 'email', 'max:255'],
+            'perfil.antiguedad' => ['nullable', 'string', 'max:255'],
             'documentos' => ['nullable', 'array:'.implode(',', array_keys($requirements))],
             ...$this->closedProcessSelectionRules($convocatoria),
         ];
@@ -140,44 +155,40 @@ class PostulacionController extends Controller
             array_keys($requirements),
             fn (string $key): bool => ($data['documentos'][$key] ?? null) instanceof UploadedFile,
         ));
-        $information = $data['informacion'] ?? null;
+        $information = $data['informacion'] ?? data_get($postulacion->informacion, 'texto');
+        $existingProfile = data_get($postulacion->informacion, 'perfil', []);
+        $submittedProfile = array_merge([
+            'nombre_completo' => trim(collect([
+                $request->user()->nombre,
+                $request->user()->apellido_paterno,
+                $request->user()->apellido_materno,
+            ])->filter()->implode(' ')) ?: $request->user()->name,
+            'clave_presupuestal' => $request->user()->clave_presupuestal
+                ?? $request->user()->plaza_jornada,
+            'diagonal' => $request->user()->diagonal,
+            'email' => $request->user()->email,
+            'antiguedad' => data_get($existingProfile, 'antiguedad', ''),
+        ], $existingProfile, $data['perfil'] ?? []);
         $selectedProcesses = $data['procesos_solicitados']
             ?? data_get($postulacion->informacion, 'procesos_solicitados', []);
         $processesUpdated = $selectedProcesses !== data_get($postulacion->informacion, 'procesos_solicitados', []);
         $storedDocuments = [];
-        $oldDocuments = [];
-        $uploadedPaths = [];
 
         try {
-            foreach (array_keys($requirements) as $key) {
-                $file = $data['documentos'][$key] ?? null;
-
-                if (! $file instanceof UploadedFile) {
-                    continue;
-                }
-
-                $path = $this->storeDocument(
-                    $file,
-                    'postulacion-'.$postulacion->id.'-'.$key.'-'.str()->uuid().'.pdf',
-                );
-                $uploadedPaths[$key] = $path;
-                $storedDocuments[] = [
-                    'disk' => PostulacionDocumento::STORAGE_DISK_LOCAL,
-                    'path' => $path,
-                ];
-            }
-
             $postulacion = DB::transaction(function () use (
                 $request,
                 $postulacion,
                 $convocatoria,
                 $requirements,
-                $replacementKeys,
+                $data,
                 $information,
+                $submittedProfile,
                 $selectedProcesses,
                 $processesUpdated,
-                $uploadedPaths,
-                &$oldDocuments,
+                $replacementKeys,
+                $documentStorage,
+                $storagePaths,
+                &$storedDocuments,
             ): Postulacion {
                 $convocatoria = Convocatoria::query()
                     ->lockForUpdate()
@@ -210,70 +221,129 @@ class PostulacionController extends Controller
                     ]);
                 }
 
+                $postulacion->load(['documentos', 'versiones']);
                 $informationUpdated = $information !== data_get($postulacion->informacion, 'texto');
-                $postulacion->load('documentos');
+                $currentDocuments = $postulacion->documentos->keyBy('clave');
+                $currentVersion = (int) ($postulacion->versiones->max('numero_version') ?? 0);
+
+                if ($currentVersion === 0) {
+                    $baselineDocuments = [];
+
+                    foreach ($requirements as $key => $requirement) {
+                        $documento = $currentDocuments->get($key);
+
+                        if ($documento === null) {
+                            continue;
+                        }
+
+                        $baselinePath = $storagePaths->postulacionDocument($postulacion, 1, $key);
+                        if ($documentStorage->copyToSync(
+                            $documento->storage_disk,
+                            $documento->path,
+                            $baselinePath,
+                        )) {
+                            $storedDocuments[] = [
+                                'disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                                'path' => $baselinePath,
+                            ];
+                        }
+
+                        $documento->update([
+                            'path' => $baselinePath,
+                            'storage_disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                        ]);
+                        $baselineDocuments[] = [
+                            'clave' => $key,
+                            'nombre' => $requirement['label'],
+                            'path' => $baselinePath,
+                            'storage_disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                        ];
+                    }
+
+                    $postulacion->versiones()->create([
+                        'numero_version' => 1,
+                        'informacion' => $postulacion->informacion,
+                        'documentos' => $baselineDocuments,
+                        'enviado_por' => $postulacion->user_id,
+                        'enviado_en' => $postulacion->created_at ?? now(),
+                    ]);
+                    $currentVersion = 1;
+                }
+
+                $nextVersion = $currentVersion + 1;
                 $replacedDocumentKeys = [];
+                $versionDocuments = [];
 
                 foreach (array_keys($requirements) as $key) {
-                    $path = $uploadedPaths[$key] ?? null;
+                    $file = $data['documentos'][$key] ?? null;
+                    $documento = $currentDocuments->get($key);
+                    $path = $storagePaths->postulacionDocument($postulacion, $nextVersion, $key);
 
-                    if (! is_string($path)) {
+                    if ($file instanceof UploadedFile) {
+                        $path = $storagePaths->upload(
+                            $file,
+                            $path,
+                            PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                        );
+                        $storedDocuments[] = [
+                            'disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                            'path' => $path,
+                        ];
+                        $replacedDocumentKeys[] = $key;
+                    } elseif ($documento !== null) {
+                        if ($documentStorage->copyToSync(
+                            $documento->storage_disk,
+                            $documento->path,
+                            $path,
+                        )) {
+                            $storedDocuments[] = [
+                                'disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                                'path' => $path,
+                            ];
+                        }
+                    } else {
                         continue;
                     }
 
-                    $documento = $postulacion->documentos->firstWhere('clave', $key);
-
                     if ($documento) {
-                        $oldDocuments[] = [
-                            'disk' => $documento->storage_disk,
-                            'path' => $documento->path,
-                        ];
                         $documento->update([
                             'path' => $path,
-                            'storage_disk' => PostulacionDocumento::STORAGE_DISK_LOCAL,
+                            'storage_disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
                         ]);
                     } else {
                         $postulacion->documentos()->create([
                             'clave' => $key,
                             'nombre' => $requirements[$key]['label'],
                             'path' => $path,
-                            'storage_disk' => PostulacionDocumento::STORAGE_DISK_LOCAL,
+                            'storage_disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
                         ]);
                     }
 
-                    $replacedDocumentKeys[] = $key;
-                }
-
-                if ($postulacion->documento_resultado_path && $postulacion->documento_resultado_storage_disk) {
-                    $oldDocuments[] = [
-                        'disk' => $postulacion->documento_resultado_storage_disk,
-                        'path' => $postulacion->documento_resultado_path,
+                    $versionDocuments[] = [
+                        'clave' => $key,
+                        'nombre' => $requirements[$key]['label'],
+                        'path' => $path,
+                        'storage_disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
                     ];
                 }
 
-                if (
-                    $postulacion->documento_resultado_definitivo_path
-                    && $postulacion->documento_resultado_definitivo_storage_disk
-                    && (
-                        $postulacion->documento_resultado_definitivo_path !== $postulacion->documento_resultado_path
-                        || $postulacion->documento_resultado_definitivo_storage_disk !== $postulacion->documento_resultado_storage_disk
-                    )
-                ) {
-                    $oldDocuments[] = [
-                        'disk' => $postulacion->documento_resultado_definitivo_storage_disk,
-                        'path' => $postulacion->documento_resultado_definitivo_path,
-                    ];
-                }
-
+                $updatedInformation = [
+                    'texto' => $information,
+                    'perfil' => [
+                        ...data_get($postulacion->informacion, 'perfil', []),
+                        'nombre_completo' => $submittedProfile['nombre_completo'],
+                        'clave_presupuestal' => $submittedProfile['clave_presupuestal'],
+                        'diagonal' => $submittedProfile['diagonal'],
+                        'email' => $submittedProfile['email'],
+                        'antiguedad' => $submittedProfile['antiguedad'],
+                    ],
+                    ...($convocatoria->tipo_concurso === 'Cerrada'
+                        ? ['procesos_solicitados' => $selectedProcesses]
+                        : []),
+                ];
                 $postulacion->update([
                     'estatus' => Postulacion::STATUS_PENDING,
-                    'informacion' => [
-                        'texto' => $information,
-                        'perfil' => data_get($postulacion->informacion, 'perfil', []),
-                        ...($convocatoria->tipo_concurso === 'Cerrada'
-                            ? ['procesos_solicitados' => $selectedProcesses]
-                            : []),
-                    ],
+                    'informacion' => $updatedInformation,
                     'revisado_por' => null,
                     'revisado_en' => null,
                     'comentarios_revision' => null,
@@ -287,6 +357,13 @@ class PostulacionController extends Controller
                     'documento_resultado_definitivo_storage_disk' => null,
                     'resultado_definitivo_revisado_por' => null,
                     'resultado_definitivo_en' => null,
+                ]);
+                $postulacion->versiones()->create([
+                    'numero_version' => $nextVersion,
+                    'informacion' => $updatedInformation,
+                    'documentos' => $versionDocuments,
+                    'enviado_por' => $request->user()->id,
+                    'enviado_en' => now(),
                 ]);
 
                 AuditLog::record('postulacion.resubmitted', $request->user(), $request->user(), [
@@ -302,11 +379,11 @@ class PostulacionController extends Controller
                     .$postulacion->convocatoria->titulo.'. Consulta el conteo de postulantes.';
 
                 User::query()
-                    ->where('role', User::ROLE_REVIEWER)
+                    ->whereIn('role', User::ADMINISTRATIVE_ROLES)
                     ->get()
-                    ->each(fn (User $reviewer) => $reviewer->notify(new NuevaPostulacion(
+                    ->each(fn (User $administrator) => $administrator->notify(new NuevaPostulacion(
                         $postulacion,
-                        'Expediente actualizado',
+                        'Expediente actualizado para validación',
                         $message,
                     )));
 
@@ -317,8 +394,6 @@ class PostulacionController extends Controller
 
             throw $exception;
         }
-
-        $this->deleteStoredDocuments($oldDocuments, $documentStorage);
 
         return redirect()->route('postulaciones.show', $postulacion)
             ->with('status', 'Tu expediente fue actualizado y enviado para revisión.');
@@ -351,6 +426,7 @@ class PostulacionController extends Controller
         Request $request,
         Convocatoria $convocatoria,
         OneDriveDocumentStorage $documentStorage,
+        OneDriveStoragePaths $storagePaths,
     ): RedirectResponse {
         abort_unless($request->user()->role === User::ROLE_USER, 403);
 
@@ -372,6 +448,12 @@ class PostulacionController extends Controller
         $requirements = $convocatoria->applicantDocumentRequirements();
         $rules = [
             'informacion' => ['nullable', 'string', 'max:10000'],
+            'perfil' => ['required', 'array'],
+            'perfil.nombre_completo' => ['required', 'string', 'max:255'],
+            'perfil.clave_presupuestal' => ['required', 'string', 'max:100'],
+            'perfil.diagonal' => ['required', 'string', 'max:100'],
+            'perfil.email' => ['required', 'email', 'max:255'],
+            'perfil.antiguedad' => ['required', 'string', 'max:255'],
             'documentos' => ['required', 'array:'.implode(',', array_keys($requirements))],
             ...$this->closedProcessSelectionRules($convocatoria),
         ];
@@ -382,30 +464,21 @@ class PostulacionController extends Controller
 
         $data = $request->validate($rules);
         $storedDocuments = [];
-        $uploadedDocuments = [];
         $information = $data['informacion'] ?? null;
+        $submittedProfile = $data['perfil'];
         $selectedProcesses = $data['procesos_solicitados'] ?? [];
 
         try {
-            foreach (array_keys($requirements) as $key) {
-                $path = $this->storeDocument(
-                    $data['documentos'][$key],
-                    'postulacion-'.$convocatoria->id.'-'.$request->user()->id.'-'.$key.'-'.str()->uuid().'.pdf',
-                );
-                $uploadedDocuments[$key] = $path;
-                $storedDocuments[] = [
-                    'disk' => PostulacionDocumento::STORAGE_DISK_LOCAL,
-                    'path' => $path,
-                ];
-            }
-
             $postulacion = DB::transaction(function () use (
                 $request,
                 $convocatoria,
                 $requirements,
-                $uploadedDocuments,
+                $data,
                 $information,
+                $submittedProfile,
                 $selectedProcesses,
+                $storagePaths,
+                &$storedDocuments,
             ): Postulacion {
                 $convocatoria = Convocatoria::query()
                     ->lockForUpdate()
@@ -432,29 +505,62 @@ class PostulacionController extends Controller
                     'estatus' => Postulacion::STATUS_PENDING,
                     'informacion' => [
                         'texto' => $information,
-                        'perfil' => $request->user()->only([
-                            'nombre',
-                            'apellido_paterno',
-                            'apellido_materno',
-                            'curp',
-                            'rfc',
-                            'email',
-                            'tipo_usuario',
-                        ]),
+                        'perfil' => [
+                            'nombre_completo' => $submittedProfile['nombre_completo'],
+                            'clave_presupuestal' => $submittedProfile['clave_presupuestal'],
+                            'diagonal' => $submittedProfile['diagonal'],
+                            'email' => $submittedProfile['email'],
+                            'antiguedad' => $submittedProfile['antiguedad'],
+                            ...$request->user()->only([
+                                'nombre',
+                                'apellido_paterno',
+                                'apellido_materno',
+                                'curp',
+                                'rfc',
+                                'tipo_usuario',
+                            ]),
+                        ],
                         ...($convocatoria->tipo_concurso === 'Cerrada'
                             ? ['procesos_solicitados' => $selectedProcesses]
                             : []),
                     ],
                 ]);
 
+                $versionDocuments = [];
+
                 foreach ($requirements as $key => $requirement) {
+                    $path = $storagePaths->postulacionDocument($postulacion, 1, $key);
+                    $path = $storagePaths->upload(
+                        $data['documentos'][$key],
+                        $path,
+                        PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                    );
+                    $storedDocuments[] = [
+                        'disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                        'path' => $path,
+                    ];
+
                     $postulacion->documentos()->create([
                         'clave' => $key,
                         'nombre' => $requirement['label'],
-                        'path' => $uploadedDocuments[$key],
-                        'storage_disk' => PostulacionDocumento::STORAGE_DISK_LOCAL,
+                        'path' => $path,
+                        'storage_disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
                     ]);
+                    $versionDocuments[] = [
+                        'clave' => $key,
+                        'nombre' => $requirement['label'],
+                        'path' => $path,
+                        'storage_disk' => PostulacionDocumento::STORAGE_DISK_ONEDRIVE_SYNC,
+                    ];
                 }
+
+                $postulacion->versiones()->create([
+                    'numero_version' => 1,
+                    'informacion' => $postulacion->informacion,
+                    'documentos' => $versionDocuments,
+                    'enviado_por' => $request->user()->id,
+                    'enviado_en' => now(),
+                ]);
 
                 AuditLog::record('postulacion.created', $request->user(), $request->user(), [
                     'postulacion_id' => $postulacion->id,
@@ -463,9 +569,13 @@ class PostulacionController extends Controller
                 ]);
 
                 User::query()
-                    ->where('role', User::ROLE_REVIEWER)
+                    ->whereIn('role', User::ADMINISTRATIVE_ROLES)
                     ->get()
-                    ->each(fn (User $reviewer) => $reviewer->notify(new NuevaPostulacion($postulacion)));
+                    ->each(fn (User $administrator) => $administrator->notify(new NuevaPostulacion(
+                        $postulacion,
+                        'Nueva postulación para validación administrativa',
+                        'Se recibió una nueva postulación pendiente de validación administrativa.',
+                    )));
 
                 return $postulacion;
             });
@@ -504,17 +614,6 @@ class PostulacionController extends Controller
                 ]);
             }
         }
-    }
-
-    private function storeDocument(UploadedFile $file, string $filename): string
-    {
-        $path = $file->storeAs('postulaciones', $filename, PostulacionDocumento::STORAGE_DISK_LOCAL);
-
-        if (! is_string($path) || $path === '') {
-            throw new RuntimeException('No se pudo guardar el documento de postulación.');
-        }
-
-        return $path;
     }
 
     /**

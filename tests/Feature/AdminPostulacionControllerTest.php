@@ -36,11 +36,13 @@ class AdminPostulacionControllerTest extends TestCase
             ->assertSee('data-return-open', false)
             ->assertSee('aria-modal="true"', false)
             ->assertDontSee('return confirm(', false)
-            ->assertDontSee($documento->nombre)
-            ->assertDontSee(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]), false);
+            ->assertSee('Documentos del expediente')
+            ->assertSee($documento->nombre)
+            ->assertSee(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]), false);
 
         $this->get(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]))
-            ->assertForbidden();
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
         $this->get('/admin/expedientes/'.$postulacion->id.'/documento')
             ->assertNotFound();
 
@@ -86,7 +88,9 @@ class AdminPostulacionControllerTest extends TestCase
             ->assertSee('Solicitud de corrección pendiente')
             ->assertSee('Aceptar solicitud y devolver para edición');
 
-        $this->post(route('admin.postulaciones.return-for-editing', $postulacion))
+        $this->post(route('admin.postulaciones.return-for-editing', $postulacion), [
+            'comentarios_revision' => 'Adjunta nuevamente el documento de identificación y verifica el nombre.',
+        ])
             ->assertRedirect(route('admin.postulaciones.index'))
             ->assertSessionHas('status');
 
@@ -100,7 +104,7 @@ class AdminPostulacionControllerTest extends TestCase
         ]);
         $applicantNotification = $applicant->notifications()->firstOrFail();
         $this->assertSame(
-            'El administrador devolvió tu expediente para que puedas corregir tus documentos o información.',
+            'Administración devolvió tu expediente para correcciones. Observaciones: Adjunta nuevamente el documento de identificación y verifica el nombre.',
             $applicantNotification->data['mensaje'],
         );
         $this->assertDatabaseHas('audit_logs', [
@@ -122,10 +126,7 @@ class AdminPostulacionControllerTest extends TestCase
         $convocatoria->update(['estatus' => 'Cerrada']);
         $this->actingAs($reviewer)
             ->get(route('dictaminador.postulantes.show', $postulacion))
-            ->assertOk()
-            ->assertSee('devuelto al usuario')
-            ->assertDontSee('name="estatus" value="aprobada"', false)
-            ->assertDontSee('name="estatus" value="rechazada"', false);
+            ->assertNotFound();
     }
 
     public function test_only_admin_can_list_and_return_applications(): void
@@ -143,6 +144,24 @@ class AdminPostulacionControllerTest extends TestCase
         }
     }
 
+    public function test_administrative_staff_must_write_comments_when_returning_an_application(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+
+        $this->actingAs($admin)
+            ->from(route('admin.postulaciones.index'))
+            ->post(route('admin.postulaciones.return-for-editing', $postulacion), [
+                'comentarios_revision' => ' ',
+            ])
+            ->assertRedirect(route('admin.postulaciones.index'))
+            ->assertSessionHasErrors('comentarios_revision');
+
+        $this->assertSame(Postulacion::STATUS_PENDING, $postulacion->refresh()->estatus);
+    }
+
     public function test_admin_cannot_return_an_already_decided_application(): void
     {
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
@@ -152,7 +171,9 @@ class AdminPostulacionControllerTest extends TestCase
 
         $this->actingAs($admin)
             ->from(route('admin.postulaciones.index'))
-            ->post(route('admin.postulaciones.return-for-editing', $postulacion))
+            ->post(route('admin.postulaciones.return-for-editing', $postulacion), [
+                'comentarios_revision' => 'Revisa la documentación antes de enviarla nuevamente.',
+            ])
             ->assertRedirect(route('admin.postulaciones.index'))
             ->assertSessionHasErrors('postulacion');
 
@@ -201,6 +222,7 @@ class AdminPostulacionControllerTest extends TestCase
     public function test_applicant_can_add_a_required_document_missing_from_a_returned_expedient(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria();
         $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_RETURNED);
@@ -220,7 +242,8 @@ class AdminPostulacionControllerTest extends TestCase
 
         $savedDocument = $postulacion->documentos()->where('clave', 'cv_documentado')->firstOrFail();
         $this->assertSame('Currículum Vitae documentado en PDF', $savedDocument->nombre);
-        Storage::disk('local')->assertExists($savedDocument->path);
+        $this->assertSame('onedrive_sync', $savedDocument->storage_disk);
+        Storage::disk('onedrive_sync')->assertExists($savedDocument->path);
     }
 
     public function test_admin_cannot_return_pending_application_after_the_convocatoria_closes(): void
@@ -235,7 +258,9 @@ class AdminPostulacionControllerTest extends TestCase
 
         $this->actingAs($admin)
             ->from(route('admin.postulaciones.index'))
-            ->post(route('admin.postulaciones.return-for-editing', $postulacion))
+            ->post(route('admin.postulaciones.return-for-editing', $postulacion), [
+                'comentarios_revision' => 'Revisa el cierre de la convocatoria y corrige el expediente.',
+            ])
             ->assertRedirect(route('admin.postulaciones.index'))
             ->assertSessionHasErrors('convocatoria');
 
@@ -244,6 +269,199 @@ class AdminPostulacionControllerTest extends TestCase
             'notifiable_id' => $applicant->id,
             'type' => 'App\\Notifications\\PostulacionActualizada',
         ]);
+    }
+
+    public function test_admin_can_approve_an_application_for_the_dictaminador_first_filter(): void
+    {
+        Storage::fake('local');
+        Storage::fake('onedrive_sync');
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+
+        $this->actingAs($admin)
+            ->patch(route('admin.postulaciones.approve-administratively', $postulacion))
+            ->assertRedirect(route('admin.postulaciones.index'))
+            ->assertSessionHas('status');
+
+        $this->assertSame(
+            Postulacion::STATUS_ADMIN_APPROVED,
+            $postulacion->refresh()->estatus,
+        );
+        $this->assertSame($admin->id, $postulacion->revisado_por);
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $applicant->id,
+            'type' => 'App\\Notifications\\PostulacionActualizada',
+        ]);
+        $this->assertDatabaseHas('notifications', [
+            'notifiable_id' => $reviewer->id,
+            'type' => 'App\\Notifications\\NuevaPostulacion',
+        ]);
+    }
+
+    public function test_admin_can_reject_an_application_during_reception_with_comments(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+
+        $this->actingAs($admin)
+            ->patch(route('admin.postulaciones.reject-administratively', $postulacion), [
+                'comentarios_revision' => 'Falta la identificación oficial vigente.',
+            ])
+            ->assertRedirect(route('admin.postulaciones.index'))
+            ->assertSessionHas('status');
+
+        $this->assertSame(
+            Postulacion::STATUS_ADMIN_REJECTED,
+            $postulacion->refresh()->estatus,
+        );
+        $this->assertSame(
+            'Falta la identificación oficial vigente.',
+            $postulacion->comentarios_revision,
+        );
+    }
+
+    public function test_reception_close_command_rejects_pending_and_returned_applications(): void
+    {
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria([
+            'fecha_fin' => today()->subDay()->toDateString(),
+            'estatus' => 'Cerrada',
+        ]);
+        $pending = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+        $returnedApplicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $returned = $this->createPostulacion($returnedApplicant, $convocatoria, Postulacion::STATUS_RETURNED);
+
+        $this->artisan('postulaciones:close-reception')
+            ->assertSuccessful();
+
+        $this->assertSame(
+            Postulacion::STATUS_ADMIN_REJECTED,
+            $pending->refresh()->estatus,
+        );
+        $this->assertSame(
+            Postulacion::STATUS_ADMIN_REJECTED,
+            $returned->refresh()->estatus,
+        );
+        $this->assertDatabaseHas('audit_logs', [
+            'event' => 'postulacion.administratively_rejected_on_close',
+            'user_id' => $applicant->id,
+        ]);
+    }
+
+    public function test_human_resources_can_view_applicant_documents(): void
+    {
+        Storage::fake('local');
+        $humanResources = User::factory()->create(['role' => User::ROLE_HR]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+        $this->createDocuments($postulacion, $convocatoria);
+        $documento = $postulacion->documentos()->firstOrFail();
+
+        $this->actingAs($humanResources)
+            ->get(route('admin.postulaciones.index'))
+            ->assertOk()
+            ->assertSee($documento->nombre)
+            ->assertSee(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]), false);
+
+        $this->get(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+    }
+
+    public function test_human_resources_can_view_previous_submission_versions_only_for_their_application(): void
+    {
+        Storage::fake('local');
+        $humanResources = User::factory()->create(['role' => User::ROLE_HR]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $otherApplicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+        $otherPostulacion = $this->createPostulacion($otherApplicant, $convocatoria, Postulacion::STATUS_PENDING);
+        $path = 'historial/postulacion-'.$postulacion->id.'-cv.pdf';
+        Storage::disk('local')->put($path, "%PDF-1.4\nVersión anterior\n%%EOF");
+        $version = $postulacion->versiones()->create([
+            'numero_version' => 1,
+            'informacion' => ['texto' => 'Envío original'],
+            'documentos' => [[
+                'clave' => 'cv_documentado',
+                'nombre' => 'Currículum Vitae documentado en PDF',
+                'path' => $path,
+                'storage_disk' => 'local',
+            ]],
+            'enviado_por' => $applicant->id,
+            'enviado_en' => now(),
+        ]);
+        $versionUrl = route('admin.postulaciones.version-documento', [
+            $postulacion,
+            $version,
+            'cv_documentado',
+        ]);
+
+        $this->actingAs($humanResources)
+            ->get(route('admin.postulaciones.index'))
+            ->assertOk()
+            ->assertSee('Historial de envíos')
+            ->assertSee($versionUrl, false);
+
+        $this->get($versionUrl)
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+
+        $this->get(route('admin.postulaciones.version-documento', [
+            $otherPostulacion,
+            $version,
+            'cv_documentado',
+        ]))->assertNotFound();
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_REVIEWER]))
+            ->get($versionUrl)
+            ->assertForbidden();
+    }
+
+    public function test_admin_cannot_view_a_document_from_another_application(): void
+    {
+        Storage::fake('local');
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $firstApplicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $secondApplicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $firstPostulacion = $this->createPostulacion($firstApplicant, $convocatoria, Postulacion::STATUS_PENDING);
+        $secondPostulacion = $this->createPostulacion($secondApplicant, $convocatoria, Postulacion::STATUS_PENDING);
+        $this->createDocuments($secondPostulacion, $convocatoria);
+        $documento = $secondPostulacion->documentos()->firstOrFail();
+
+        $this->actingAs($admin)
+            ->get(route('admin.postulaciones.documento-requerido', [$firstPostulacion, $documento]))
+            ->assertNotFound();
+    }
+
+    public function test_admin_can_view_an_applicant_document_from_the_sync_disk(): void
+    {
+        Storage::fake('onedrive_sync');
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_PENDING);
+        $path = UploadedFile::fake()
+            ->createWithContent('curriculum.pdf', "%PDF-1.4\nContenido de prueba\n%%EOF")
+            ->store('postulaciones/'.$postulacion->id, 'onedrive_sync');
+        $documento = $postulacion->documentos()->create([
+            'clave' => 'cv_documentado',
+            'nombre' => 'Currículum Vitae documentado en PDF',
+            'path' => $path,
+            'storage_disk' => 'onedrive_sync',
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.postulaciones.documento-requerido', [$postulacion, $documento]))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
     }
 
     public function test_applicant_cannot_edit_an_expedient_until_an_admin_returns_it(): void
@@ -287,8 +505,10 @@ class AdminPostulacionControllerTest extends TestCase
     public function test_applicant_can_replace_documents_and_resubmit_a_returned_expedient(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $convocatoria = $this->createConvocatoria();
         $postulacion = $this->createPostulacion($applicant, $convocatoria, Postulacion::STATUS_RETURNED);
         $oldDocumentPaths = $this->createDocuments($postulacion, $convocatoria);
@@ -324,20 +544,32 @@ class AdminPostulacionControllerTest extends TestCase
             'user_id' => $applicant->id,
         ]);
         $this->assertDatabaseHas('notifications', [
-            'notifiable_id' => $reviewer->id,
+            'notifiable_id' => $admin->id,
             'type' => 'App\\Notifications\\NuevaPostulacion',
         ]);
 
         $replacedDocument = $postulacion->documentos()->where('clave', 'cv_documentado')->firstOrFail();
-        Storage::disk('local')->assertMissing($oldDocumentPaths['cv_documentado']);
-        $this->assertSame('local', $replacedDocument->storage_disk);
-        Storage::disk('local')->assertExists($replacedDocument->path);
+        Storage::disk('local')->assertExists($oldDocumentPaths['cv_documentado']);
+        $this->assertSame('onedrive_sync', $replacedDocument->storage_disk);
+        Storage::disk('onedrive_sync')->assertExists($replacedDocument->path);
+        $versions = $postulacion->versiones()->orderBy('numero_version')->get();
+        $this->assertCount(2, $versions);
+        $this->assertSame(2, $versions->last()->numero_version);
+        $this->assertCount(count($oldDocumentPaths), $versions->last()->documentos);
 
         foreach ($oldDocumentPaths as $key => $path) {
-            if ($key !== 'cv_documentado') {
-                Storage::disk('local')->assertExists($path);
-            }
+            Storage::disk('local')->assertExists($path);
+            Storage::disk('onedrive_sync')->assertExists(
+                collect($versions->first()->documentos)->firstWhere('clave', $key)['path'],
+            );
+            Storage::disk('onedrive_sync')->assertExists(
+                collect($versions->last()->documentos)->firstWhere('clave', $key)['path'],
+            );
         }
+
+        $this->actingAs($admin)
+            ->patch(route('admin.postulaciones.approve-administratively', $postulacion))
+            ->assertRedirect(route('admin.postulaciones.index'));
 
         $convocatoria->update(['estatus' => 'Cerrada']);
         $this->actingAs($reviewer)

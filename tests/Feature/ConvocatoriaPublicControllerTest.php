@@ -192,6 +192,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
     {
         $this->travelTo('2026-11-29 12:00:00');
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $templatePath = 'convocatoria-plantillas/abierta-docente.docx';
         $templateContents = file_get_contents(resource_path('convocatorias/Convocatoria_Abierta_2026.docx'));
         $this->assertIsString($templateContents);
@@ -288,6 +289,10 @@ class ConvocatoriaPublicControllerTest extends TestCase
         $preview->assertOk()
             ->assertHeader('content-type', 'application/pdf')
             ->assertHeader('x-content-type-options', 'nosniff');
+        $generator = app(ConvocatoriaDocxPdfGenerator::class);
+        Storage::disk('onedrive_sync')->assertExists(
+            $generator->pdfStoragePath($convocatoria),
+        );
         $this->assertStringNotContainsString(
             'attachment',
             strtolower((string) $preview->headers->get('content-disposition')),
@@ -306,8 +311,9 @@ class ConvocatoriaPublicControllerTest extends TestCase
     {
         $this->travelTo('2026-11-29 12:00:00');
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $templatePath = 'convocatoria-plantillas/abierta-docente-variables.docx';
-        Storage::disk('local')->put($templatePath, $this->createTaggedTemplateDocx([
+        Storage::disk('onedrive_sync')->put($templatePath, $this->createTaggedTemplateDocx([
             '${lugar_emision} | ${fecha_emision} | ${numero_convocatoria}',
             '${tipo_personal} | ${instituto} | ${clave_o_grupo} | ${descripcion_plaza} | ${salario}',
             '${requisitos_ingreso} | ${periodo_contratacion} | ${lugar_recepcion} | ${periodo_recepcion} | ${horario_recepcion}',
@@ -327,6 +333,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
             'origen' => ConvocatoriaPlantilla::ORIGIN_UPLOAD,
             'archivo_nombre' => 'Convocatoria_Abierta_2026.docx',
             'archivo_path' => $templatePath,
+            'storage_disk' => 'onedrive_sync',
             'es_actual' => true,
         ]);
         $convocatoria = $this->createConvocatoria([
@@ -463,6 +470,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
     ): void {
         $this->travelTo('2026-11-29 12:00:00');
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $templateType = $tipoPersonal === 'No docente'
             ? ConvocatoriaPlantilla::TYPE_NON_TEACHING
             : ConvocatoriaPlantilla::TYPE_CLOSED;
@@ -679,6 +687,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
     public function test_open_non_docente_convocatoria_uses_the_shared_non_teaching_docx_template(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $this->publishTaggedTemplate(ConvocatoriaPlantilla::TYPE_NON_TEACHING, 'convocatoria-no-docente.docx', [
             'Convocatoria No Docente N° ${numero_convocatoria}',
             '${clave_presupuestal} | ${descripcion_plaza} | ${salario_mensual} | ${categoria_y_nivel} | ${horas} HORAS',
@@ -803,6 +812,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
     public function test_open_non_docente_detail_previews_its_pdf_and_shows_the_pdf_download_link(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $this->publishTaggedTemplate(ConvocatoriaPlantilla::TYPE_NON_TEACHING, 'plantilla-no-docente-detalle.docx', [
             '${numero_convocatoria} | ${descripcion_plaza}',
         ]);
@@ -837,6 +847,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
 
     public function test_open_pdf_download_returns_the_filled_docx_as_a_valid_pdf(): void
     {
+        Storage::fake('onedrive_sync');
         $convocatoria = $this->createConvocatoria([
             'tipo_concurso' => 'Abierta',
             'detalles_especificos' => [
@@ -865,6 +876,7 @@ class ConvocatoriaPublicControllerTest extends TestCase
     public function test_pdf_preview_reuses_conversion_until_convocatoria_or_template_changes(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $cachePath = storage_path('framework/testing/convocatoria-pdf-cache-'.bin2hex(random_bytes(8)));
         config(['cache.stores.file.path' => $cachePath]);
         Cache::purge('file');

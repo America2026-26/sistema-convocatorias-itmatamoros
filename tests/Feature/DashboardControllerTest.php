@@ -190,6 +190,7 @@ class DashboardControllerTest extends TestCase
     public function test_teacher_postulation_does_not_change_live_plaza_statuses(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
 
         $applicant = User::factory()->create([
             'role' => User::ROLE_USER,
@@ -223,6 +224,13 @@ class DashboardControllerTest extends TestCase
             ->post(route('postulaciones.store', $teachingConvocatoria), [
                 'documentos' => $documents,
                 'informacion' => 'Información adicional de prueba.',
+                'perfil' => [
+                    'nombre_completo' => 'Ana López Ruiz',
+                    'clave_presupuestal' => 'DOC-TEST',
+                    'diagonal' => 'DIA-TEST',
+                    'email' => $applicant->email,
+                    'antiguedad' => '3 años',
+                ],
             ])
             ->assertRedirect(route('dashboard'));
 

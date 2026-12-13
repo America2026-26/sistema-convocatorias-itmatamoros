@@ -41,6 +41,7 @@ return [
         'client_secret' => env('ONEDRIVE_CLIENT_SECRET'),
         'user' => env('ONEDRIVE_USER'),
         'folder' => env('ONEDRIVE_FOLDER', 'SistemaConvocatoria'),
+        'web_base_url' => env('ONEDRIVE_WEB_BASE_URL'),
     ],
 
     'libreoffice' => [

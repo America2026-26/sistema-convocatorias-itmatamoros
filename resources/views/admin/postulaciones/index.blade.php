@@ -48,13 +48,17 @@
                                             'bg-amber-100 text-amber-900' => $postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING,
                                             'bg-violet-100 text-violet-900' => $postulacion->estatus === \App\Models\Postulacion::STATUS_RETURNED,
                                             'bg-emerald-100 text-emerald-900' => $postulacion->estatus === \App\Models\Postulacion::STATUS_APPROVED,
+                                            'bg-sky-100 text-sky-900' => $postulacion->estatus === \App\Models\Postulacion::STATUS_ADMIN_APPROVED,
                                             'bg-red-100 text-red-900' => $postulacion->estatus === \App\Models\Postulacion::STATUS_REJECTED,
+                                            'bg-red-100 text-red-900' => $postulacion->estatus === \App\Models\Postulacion::STATUS_ADMIN_REJECTED,
                                         ])>
                                             {{ match ($postulacion->estatus) {
                                                 \App\Models\Postulacion::STATUS_PENDING => 'Pendiente',
                                                 \App\Models\Postulacion::STATUS_RETURNED => 'Devuelta para edición',
                                                 \App\Models\Postulacion::STATUS_APPROVED => 'Aprobada',
                                                 \App\Models\Postulacion::STATUS_REJECTED => 'Rechazada',
+                                                \App\Models\Postulacion::STATUS_ADMIN_APPROVED => 'Validada por Administración',
+                                                \App\Models\Postulacion::STATUS_ADMIN_REJECTED => 'Rechazada por Administración',
                                                 default => ucfirst($postulacion->estatus),
                                             } }}
                                         </span>
@@ -64,8 +68,12 @@
                                 </div>
 
                                 @php($perfil = data_get($postulacion->informacion, 'perfil', []))
-                                <dl class="mt-4 grid grid-cols-1 gap-3 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-3">
+                                <dl class="mt-4 grid grid-cols-1 gap-3 rounded-lg bg-slate-50 p-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                                    <div><dt class="text-xs font-semibold text-gray-500">Nombre completo</dt><dd class="mt-1 text-gray-800">{{ $perfil['nombre_completo'] ?? $user->name }}</dd></div>
                                     <div><dt class="text-xs font-semibold text-gray-500">Correo</dt><dd class="mt-1 break-words text-gray-800">{{ $perfil['email'] ?? $user->email }}</dd></div>
+                                    <div><dt class="text-xs font-semibold text-gray-500">Clave presupuestal</dt><dd class="mt-1 text-gray-800">{{ $perfil['clave_presupuestal'] ?? $user->clave_presupuestal ?? $user->plaza_jornada ?? 'No proporcionada' }}</dd></div>
+                                    <div><dt class="text-xs font-semibold text-gray-500">Diagonal</dt><dd class="mt-1 text-gray-800">{{ $perfil['diagonal'] ?? $user->diagonal ?? 'No proporcionada' }}</dd></div>
+                                    <div><dt class="text-xs font-semibold text-gray-500">Antigüedad</dt><dd class="mt-1 text-gray-800">{{ $perfil['antiguedad'] ?? 'No proporcionada' }}</dd></div>
                                     <div><dt class="text-xs font-semibold text-gray-500">CURP</dt><dd class="mt-1 text-gray-800">{{ $perfil['curp'] ?? 'No proporcionada' }}</dd></div>
                                     <div><dt class="text-xs font-semibold text-gray-500">RFC</dt><dd class="mt-1 text-gray-800">{{ $perfil['rfc'] ?? 'No proporcionado' }}</dd></div>
                                 </dl>
@@ -75,6 +83,51 @@
                                         <h4 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Información adicional</h4>
                                         <p class="mt-1 whitespace-pre-line text-sm text-gray-700">{{ data_get($postulacion->informacion, 'texto') }}</p>
                                     </div>
+                                @endif
+
+                                @if (in_array(auth()->user()->role, \App\Models\User::ADMINISTRATIVE_ROLES, true))
+                                    <x-postulacion-pdf-viewer
+                                        :postulacion="$postulacion"
+                                        :documents="$postulacion->documentos"
+                                        document-route="admin.postulaciones.documento-requerido"
+                                        heading="Documentos del expediente"
+                                        empty-message="No se registraron documentos para esta postulación."
+                                    />
+
+                                    <h3 class="mt-5 text-sm font-bold text-slate-900">Historial de envíos</h3>
+                                    @foreach ($postulacion->versiones as $version)
+                                        <details class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                                            <summary class="cursor-pointer font-semibold text-slate-900">
+                                                Versión {{ str_pad((string) $version->numero_version, 3, '0', STR_PAD_LEFT) }}
+                                                <span class="ml-2 text-sm font-normal text-slate-600">
+                                                    Enviada el {{ $version->enviado_en?->format('d/m/Y H:i') ?? 'Sin fecha registrada' }}
+                                                </span>
+                                            </summary>
+
+                                            @if (data_get($version->informacion, 'texto'))
+                                                <div class="mt-3 rounded-lg bg-white p-3">
+                                                    <h4 class="text-xs font-semibold uppercase tracking-wide text-gray-500">Información adicional de esta versión</h4>
+                                                    <p class="mt-1 whitespace-pre-line text-sm text-gray-700">{{ data_get($version->informacion, 'texto') }}</p>
+                                                </div>
+                                            @endif
+
+                                            <ul class="mt-3 space-y-2">
+                                                @foreach ($version->documentos ?? [] as $documento)
+                                                    <li>
+                                                        <a
+                                                            href="{{ route('admin.postulaciones.version-documento', [$postulacion, $version, $documento['clave']]) }}"
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            class="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-100"
+                                                        >
+                                                            <span>{{ $documento['nombre'] ?? $documento['clave'] }}</span>
+                                                            <span class="text-xs text-rose-900">Ver PDF</span>
+                                                        </a>
+                                                    </li>
+                                                @endforeach
+                                            </ul>
+                                        </details>
+                                    @endforeach
                                 @endif
 
                                 @if ($postulacion->devolucion_solicitada_en)
@@ -87,19 +140,59 @@
                                 @endif
 
                                 @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING && $postulacion->convocatoria->isOpen())
-                                    <form action="{{ route('admin.postulaciones.return-for-editing', $postulacion) }}" method="POST"
-                                        class="mt-4 border-t border-gray-100 pt-4"
-                                        data-return-form
-                                        data-return-user="{{ $user->name }}"
-                                        data-return-convocatoria="{{ $postulacion->convocatoria->titulo }}">
-                                        @csrf
-                                        <button type="button" data-return-open
-                                            class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100">
-                                            {{ $postulacion->devolucion_solicitada_en ? 'Aceptar solicitud y devolver para edición' : 'Devolver expediente para edición' }}
-                                        </button>
-                                    </form>
+                                    <section class="mt-4 space-y-3 border-t border-gray-100 pt-4">
+                                        <div class="grid gap-3 lg:grid-cols-2">
+                                            <form action="{{ route('admin.postulaciones.approve-administratively', $postulacion) }}"
+                                                method="POST" data-async-page-update
+                                                class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                                                @csrf
+                                                @method('PATCH')
+                                                <h4 class="font-semibold text-emerald-950">Validación administrativa</h4>
+                                                <p class="mt-1 text-xs leading-5 text-emerald-900">Al aprobarlo, el expediente quedará reservado para el primer filtro del dictaminador al cerrar recepción.</p>
+                                                <button type="submit"
+                                                    class="mt-3 w-full rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800">
+                                                    Aprobar expediente
+                                                </button>
+                                            </form>
+
+                                            <form action="{{ route('admin.postulaciones.reject-administratively', $postulacion) }}"
+                                                method="POST" data-async-page-update
+                                                class="rounded-xl border border-red-200 bg-red-50 p-4">
+                                                @csrf
+                                                @method('PATCH')
+                                                <label for="rechazo-{{ $postulacion->id }}" class="font-semibold text-red-950">
+                                                    Motivo de rechazo
+                                                </label>
+                                                <textarea id="rechazo-{{ $postulacion->id }}" name="comentarios_revision"
+                                                    rows="3" required maxlength="5000"
+                                                    class="mt-2 w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-sm text-gray-900"
+                                                    placeholder="Indica qué falta o por qué no puede continuar..."></textarea>
+                                                <button type="submit"
+                                                    class="mt-3 w-full rounded-lg bg-red-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-red-800">
+                                                    Rechazar expediente
+                                                </button>
+                                            </form>
+                                        </div>
+
+                                        @if ($postulacion->convocatoria->acceptsEditingCorrections())
+                                            <form action="{{ route('admin.postulaciones.return-for-editing', $postulacion) }}" method="POST"
+                                                data-return-form
+                                                data-return-user="{{ $user->name }}"
+                                                data-return-convocatoria="{{ $postulacion->convocatoria->titulo }}">
+                                                @csrf
+                                                <button type="button" data-return-open
+                                                    class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100">
+                                                    {{ $postulacion->devolucion_solicitada_en ? 'Aceptar solicitud y devolver para edición' : 'Devolver expediente para edición' }}
+                                                </button>
+                                            </form>
+                                        @else
+                                            <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                                                El plazo de correcciones terminó dos días antes del cierre. Ya no se puede devolver el expediente.
+                                            </p>
+                                        @endif
+                                    </section>
                                 @elseif ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING)
-                                    <p class="mt-4 border-t border-gray-100 pt-4 text-sm text-gray-500">La convocatoria ya cerró y no se puede devolver el expediente para correcciones.</p>
+                                    <p class="mt-4 border-t border-gray-100 pt-4 text-sm text-gray-500">La convocatoria ya cerró. Los expedientes pendientes serán rechazados automáticamente si venció la recepción.</p>
                                 @elseif ($postulacion->estatus === \App\Models\Postulacion::STATUS_RETURNED)
                                     <p class="mt-4 border-t border-gray-100 pt-4 text-sm text-violet-800">Esperando las correcciones del usuario.</p>
                                 @endif
@@ -171,6 +264,14 @@
                             El usuario recibirá una notificación y podrá corregir su expediente.
                         </p>
                     </div>
+                </div>
+                <div class="mt-5">
+                    <label for="return-expediente-comments" class="block text-sm font-semibold text-gray-800">
+                        Observaciones para el usuario <span class="text-red-700">*</span>
+                    </label>
+                    <textarea id="return-expediente-comments" data-return-comments rows="4" required maxlength="5000"
+                        class="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 focus:border-rose-800 focus:outline-none focus:ring-2 focus:ring-rose-900/20"
+                        placeholder="Indica qué documento falta, qué información corregir o qué debe aclararse..."></textarea>
                 </div>
                 <div class="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
                     <button type="button" data-return-cancel

@@ -10,6 +10,9 @@ use App\Models\Postulacion;
 use App\Models\User;
 use App\Notifications\InconformidadActualizada;
 use App\Notifications\PostulacionActualizada;
+use App\Services\ConvocatoriaScheduleService;
+use App\Services\OneDriveStoragePaths;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -17,6 +20,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -61,8 +65,12 @@ class InconformidadController extends Controller
         ]);
     }
 
-    public function resolve(Request $request, Inconformidad $inconformidad): RedirectResponse
-    {
+    public function resolve(
+        Request $request,
+        Inconformidad $inconformidad,
+        OneDriveStoragePaths $storagePaths,
+        ConvocatoriaScheduleService $scheduleService,
+    ): RedirectResponse {
         abort_unless($inconformidad->postulacion->convocatoria->isVisibleToReviewer(), 404);
 
         $postulacion = $inconformidad->postulacion->loadMissing('convocatoria');
@@ -91,14 +99,22 @@ class InconformidadController extends Controller
         }
 
         $validated = $request->validate($rules);
-        $path = $validated['documento_resultado']->store('resultados-inconformidad', 'local');
+        $path = $storagePaths->inconformidadResolution(
+            $postulacion,
+            'Resolucion-'.$inconformidad->id.'-'.Str::uuid().'.pdf',
+        );
+        $path = $validated['documento_resultado']->storeAs(
+            dirname($path),
+            basename($path),
+            Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
+        );
 
         if (! is_string($path) || $path === '') {
             throw new RuntimeException('No se pudo guardar el PDF del resultado de la inconformidad.');
         }
 
         try {
-            DB::transaction(function () use ($request, $inconformidad, $validated, $path): void {
+            DB::transaction(function () use ($request, $inconformidad, $validated, $path, $scheduleService): void {
                 $convocatoriaId = Postulacion::query()
                     ->whereKey($inconformidad->postulacion_id)
                     ->value('convocatoria_id');
@@ -156,6 +172,27 @@ class InconformidadController extends Controller
                 }
 
                 $resolvedAt = now();
+                $schedule = $scheduleService->calculate(
+                    $convocatoria,
+                    $inconformidad->resultado_original_revisado_en,
+                    $resolvedAt,
+                );
+                $inconformityEnd = is_string($schedule['fecha_inconformidad_fin'] ?? null)
+                    ? Carbon::parse($schedule['fecha_inconformidad_fin'])->startOfDay()
+                    : null;
+                $globalLimit = Carbon::parse($schedule['fecha_limite_global'])->startOfDay();
+
+                if ($inconformityEnd !== null && today()->lessThan($inconformityEnd)) {
+                    throw ValidationException::withMessages([
+                        'inconformidad' => 'La resolución definitiva debe emitirse después de concluir los 10 días naturales de inconformidad.',
+                    ]);
+                }
+
+                if (today()->greaterThan($globalLimit)) {
+                    throw ValidationException::withMessages([
+                        'inconformidad' => 'La resolución definitiva no puede emitirse después de los 60 días naturales desde la publicación.',
+                    ]);
+                }
                 $inconformidad->update([
                     'estatus' => $decision === Inconformidad::STATUS_PROCEDENTE
                         ? Inconformidad::STATUS_PROCEDENTE
@@ -164,7 +201,7 @@ class InconformidadController extends Controller
                     'revisado_por' => $request->user()->id,
                     'revisado_en' => $resolvedAt,
                     'documento_resolucion_path' => $path,
-                    'documento_resolucion_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+                    'documento_resolucion_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
                 ]);
 
                 $information = $postulacion->informacion ?? [];
@@ -180,10 +217,21 @@ class InconformidadController extends Controller
                     'resultado_revisado_por' => $request->user()->id,
                     'resultado_revisado_en' => $resolvedAt,
                     'documento_resultado_definitivo_path' => $path,
-                    'documento_resultado_definitivo_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
+                    'documento_resultado_definitivo_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
                     'resultado_definitivo_revisado_por' => $request->user()->id,
                     'resultado_definitivo_en' => $resolvedAt,
                     'informacion' => $information,
+                ]);
+
+                $details = $convocatoria->detalles_especificos ?? [];
+                $details['cronograma'] = $scheduleService->calculate(
+                    $convocatoria,
+                    $inconformidad->resultado_original_revisado_en,
+                    $resolvedAt,
+                );
+                $convocatoria->update([
+                    'estatus' => 'Cerrada',
+                    'detalles_especificos' => $details,
                 ]);
 
                 $applicant = $postulacion->user;
@@ -253,7 +301,7 @@ class InconformidadController extends Controller
     private function cleanupPdf(string $path): void
     {
         try {
-            if (! Storage::disk('local')->delete($path)) {
+            if (! Storage::disk(Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC)->delete($path)) {
                 Log::warning('No se pudo limpiar un PDF temporal de resolución de inconformidad.', ['path' => $path]);
             }
         } catch (Throwable $exception) {

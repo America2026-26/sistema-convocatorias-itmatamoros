@@ -51,7 +51,7 @@ class CalendarioController extends Controller
                 $finCalendario->toDateString(),
             ])
             ->orderBy('titulo')
-            ->get(['id', 'fecha', 'titulo', 'descripcion'])
+            ->get(['id', 'fecha', 'titulo', 'descripcion', 'es_no_laborable'])
             ->groupBy(fn (CalendarioEvento $evento): string => $evento->fecha->toDateString());
 
         $eventos = CalendarioEvento::query()

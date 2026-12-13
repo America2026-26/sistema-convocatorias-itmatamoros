@@ -19,6 +19,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
     {
         $this->travelTo('2026-11-29 12:00:00');
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
 
         foreach ([
             [User::ROLE_ADMIN, ConvocatoriaPlantilla::TYPE_OPEN],
@@ -52,7 +53,8 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
                 'publicado_por' => $publisher->id,
                 'archivo_nombre' => 'formato.docx',
             ]);
-            Storage::disk('local')->assertExists($publishedVersion->archivo_path);
+            $this->assertSame('onedrive_sync', $publishedVersion->storage_disk);
+            Storage::disk('onedrive_sync')->assertExists($publishedVersion->archivo_path);
 
             $download = $this->get(route('admin.convocatoria-plantillas.docx', $publishedVersion));
             $download->assertOk();
@@ -77,6 +79,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             $response = $this->get(route('admin.convocatoria-plantillas.index'));
             $response
                 ->assertOk()
+                ->assertSee(route('admin.convocatoria-plantillas.open-word', $publishedVersion), false)
                 ->assertSee(route('admin.convocatoria-plantillas.pdf', $publishedVersion), false);
         }
 
@@ -100,6 +103,8 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             ->assertSee('<details data-template-history', false)
             ->assertDontSee('<details data-template-history open', false)
             ->assertSee('Plantilla anterior al historial')
+            ->assertSee('data-office-upload-card', false)
+            ->assertSee('Seleccionar plantilla DOCX')
             ->assertSee('PDF de muestra no disponible')
             ->assertSee('DOCX / PDF no disponibles')
             ->assertSee('Cómo preparar las plantillas')
@@ -140,6 +145,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
     public function test_admin_can_publish_a_shared_non_teaching_template_for_open_and_closed_calls(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $this->actingAs($administrator)
@@ -160,7 +166,8 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             'publicado_por' => $administrator->id,
             'archivo_nombre' => 'convocatoria-no-docente.docx',
         ]);
-        Storage::disk('local')->assertExists($template->archivo_path);
+        $this->assertSame('onedrive_sync', $template->storage_disk);
+        Storage::disk('onedrive_sync')->assertExists($template->archivo_path);
 
         $this->get(route('admin.convocatoria-plantillas.index'))
             ->assertOk()
@@ -243,6 +250,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
     public function test_deleting_template_versions_cleans_files_restores_previous_active_and_protects_system_templates(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $this->actingAs($administrator);
 
@@ -273,7 +281,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             'id' => $activeVersion->id,
             'es_actual' => true,
         ]);
-        Storage::disk('local')->assertMissing($previousVersion->archivo_path);
+        Storage::disk('onedrive_sync')->assertMissing($previousVersion->archivo_path);
 
         $this->delete(route('admin.convocatoria-plantillas.destroy', $activeVersion))
             ->assertRedirect(route('admin.convocatoria-plantillas.index'));
@@ -286,7 +294,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
             'id' => $systemTemplate->id,
             'es_actual' => true,
         ]);
-        Storage::disk('local')->assertMissing($activeVersion->archivo_path);
+        Storage::disk('onedrive_sync')->assertMissing($activeVersion->archivo_path);
 
         $this->delete(route('admin.convocatoria-plantillas.destroy', $systemTemplate))
             ->assertNotFound();
@@ -296,6 +304,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
     public function test_template_upload_guide_downloads_as_a_private_pdf_when_available(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         Storage::disk('local')->put('guias/plantillas-convocatoria.pdf', "%PDF-1.4\nGuía de plantillas");
 
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
@@ -353,7 +362,7 @@ class ConvocatoriaPlantillaControllerTest extends TestCase
         }
 
         $this->assertDatabaseCount('convocatoria_plantillas', 2);
-        $this->assertSame([], Storage::disk('local')->allFiles('convocatoria-plantillas'));
+        $this->assertSame([], Storage::disk('onedrive_sync')->allFiles('convocatoria-plantillas'));
     }
 
     private function docxFile(string $filename): UploadedFile

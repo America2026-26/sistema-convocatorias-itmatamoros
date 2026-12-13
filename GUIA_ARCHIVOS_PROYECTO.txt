@@ -29,9 +29,11 @@ Consola y comandos
 
 Controladores HTTP generales
 - app/Http/Controllers/CalendarioController.php: muestra eventos del calendario
-  institucional en formato de pagina o respuesta de datos.
+  institucional en formato de pagina o respuesta de datos, incluyendo la marca
+  de dia inhabil para identificar festivos y cierres.
 - app/Http/Controllers/CalendarioEventoController.php: crea, actualiza y elimina
-  eventos del calendario para los perfiles autorizados.
+  eventos del calendario para los perfiles autorizados; los eventos pueden
+  marcarse como inhabiles para el calculo de plazos.
 - app/Http/Controllers/Controller.php: clase base compartida por controladores.
 - app/Http/Controllers/ConvocatoriaPublicController.php: presenta convocatorias
   disponibles para consulta publica.
@@ -55,6 +57,10 @@ Controladores HTTP generales
 Controladores de administracion
 - app/Http/Controllers/Admin/AdminUserController.php: administra cuentas,
   perfiles y roles de usuario.
+- app/Http/Controllers/Admin/UserReviewController.php: muestra las solicitudes
+  pendientes de aspirantes y permite a Administracion y Recursos Humanos
+  aprobarlas o rechazarlas con registro en bitacora; el rechazo es definitivo y
+  no se puede reconsiderar desde el flujo de revision.
 - app/Http/Controllers/Admin/AuditLogController.php: consulta la bitacora de
   acciones administrativas y de evaluacion.
 - app/Http/Controllers/Admin/CatalogoExcelController.php: importa, consulta por
@@ -73,9 +79,12 @@ Controladores de administracion
 
 Controladores de autenticacion
 - app/Http/Controllers/Auth/AuthenticatedSessionController.php: inicia y termina
-  sesiones; permite entrar con correo electronico o diagonal.
-- app/Http/Controllers/Auth/RegisteredUserController.php: valida cuentas nuevas
-  y compara diagonal, nombre, RFC y CURP con el catalogo del perfil.
+  sesiones; permite entrar con correo electronico o diagonal y solo autentica
+  cuentas aprobadas.
+- app/Http/Controllers/Auth/RegisteredUserController.php: registra solicitudes
+  de aspirantes sin comparar nombre, RFC o CURP con el Excel; la diagonal debe
+  tener seis caracteres, pertenecer al catalogo del tipo de perfil elegido y ser
+  unica; sus datos quedan pendientes de revision manual.
 
 Controladores de dictaminacion
 - app/Http/Controllers/Dictaminador/ConvocatoriaController.php: permite al
@@ -105,8 +114,8 @@ Modelos Eloquent
 - app/Models/Inconformidad.php: representa una inconformidad y su resolucion.
 - app/Models/Postulacion.php: representa el expediente y sus resultados de filtros.
 - app/Models/PostulacionDocumento.php: representa un documento privado del expediente.
-- app/Models/User.php: representa cuentas, perfiles, roles, diagonales y
-  relaciones del usuario.
+- app/Models/User.php: representa cuentas, perfiles, roles, estado de aprobacion,
+  diagonales y relaciones del usuario.
 
 Notificaciones
 - app/Notifications/InconformidadActualizada.php: informa cambios o resoluciones
@@ -132,7 +141,12 @@ Servicios
   diagonales y los datos personales de los Excel de plazas y salarios; permite
   filas vacantes sin NOMBRE, RFC ni CURP, pero mantiene obligatoria la diagonal.
 - app/Services/ConvocatoriaDocxPdfGenerator.php: arma documentos de convocatoria
-  y prepara su salida PDF.
+  y prepara su salida PDF; usa los vencimientos guardados o calcula el plazo
+  natural ajustado al calendario para documentos antiguos sin fecha guardada.
+- app/Services/BusinessDayCalendar.php: calcula fechas limite; excluye sabados,
+  domingos y eventos marcados como inhabiles del conteo de dias habiles, y
+  desplaza el cierre de dias naturales al siguiente dia habil cuando coincide
+  con un dia inhabil.
 - app/Services/LibreOfficeDocxPdfConverter.php: convierte documentos DOCX a PDF
   mediante LibreOffice.
 - app/Services/OneDriveDocumentStorage.php: almacena, consulta y elimina archivos
@@ -277,6 +291,9 @@ Migraciones de autenticacion e infraestructura
   dato de sexo al perfil.
 - database/migrations/2026_12_01_203809_add_clave_presupuestal_to_users_table.php:
   agrega la clave presupuestal al usuario.
+- database/migrations/2026_12_13_021854_add_account_status_to_users_table.php:
+  agrega el estado de revision de la cuenta; los registros existentes quedan
+  aprobados y los nuevos registros publicos se crean pendientes.
 - database/migrations/2026_10_26_060003_create_notifications_table.php: crea la
   tabla polimorfica de notificaciones.
 
@@ -313,6 +330,9 @@ Auditoria, calendario e inconformidades
   bitacora de acciones y sus datos asociados.
 - database/migrations/2026_11_14_175933_create_calendario_eventos_table.php:
   crea la tabla de eventos institucionales.
+- database/migrations/2026_12_13_015736_add_es_no_laborable_to_calendario_eventos_table.php:
+  agrega la marca que permite a Recursos Humanos identificar dias festivos y
+  cierres que afectan el calculo de plazos.
 - database/migrations/2026_11_23_212256_create_inconformidades_table.php: crea la
   tabla para solicitudes y resoluciones de inconformidad.
 
@@ -337,7 +357,8 @@ Plantillas y catalogos
   permite claves presupuestales repetidas y exige diagonales unicas entre ambos catalogos.
 
 Tablas principales y relaciones
-- users: cuentas, datos de perfil, rol, diagonal y datos de plaza del usuario.
+- users: cuentas, datos de perfil, rol, estado de aprobacion, diagonal y datos
+  de plaza del usuario.
 - catalogo_plazas: plazas separadas por tipo de personal, con identidad y
   diagonal usadas para validar el registro. La clave presupuestal puede repetirse;
   cada diagonal debe ser unica.
@@ -347,7 +368,8 @@ Tablas principales y relaciones
 - postulacion_documentos: archivos asociados a una postulacion y su ubicacion.
 - inconformidades: motivo, estado, resolucion y documentos de una inconformidad.
 - audit_logs: actor, usuario afectado, tipo de evento y detalles de auditoria.
-- calendario_eventos: titulo, fecha y descripcion de eventos institucionales.
+- calendario_eventos: titulo, fecha, descripcion y marca de dia inhabil para
+  eventos institucionales.
 - notifications: mensajes de Laravel asociados polimorficamente a sus destinatarios.
 - password_reset_tokens: tokens temporales para recuperar acceso.
 - convocatoria_plantillas: plantillas de documentos administradas para convocatorias.
@@ -374,10 +396,11 @@ definen en los modelos y migraciones indicados arriba.
 - tests/Feature/AdminPostulacionControllerTest.php: verifica acciones
   administrativas sobre postulaciones.
 - tests/Feature/AuthenticationAndRolesTest.php: verifica autenticacion y acceso
-  segun roles.
+  segun roles, el registro pendiente y el bloqueo de inicio de sesion hasta la
+  aprobacion.
 - tests/Feature/CalendarioControllerTest.php: verifica la consulta del calendario.
 - tests/Feature/CalendarioEventoControllerTest.php: verifica operaciones de
-  eventos y sus permisos.
+  eventos, su marca de dia inhabil y sus permisos.
 - tests/Feature/ConvocatoriaPublicControllerTest.php: verifica la consulta publica
   de convocatorias.
 - tests/Feature/CreateAdminUserCommandTest.php: verifica el comando de alta de
@@ -385,7 +408,7 @@ definen en los modelos y migraciones indicados arriba.
 - tests/Feature/DashboardControllerTest.php: verifica los paneles de usuario.
 - tests/Feature/DatabaseSeederTest.php: verifica datos iniciales de la aplicacion.
 - tests/Feature/DictaminadorWorkspaceTest.php: verifica convocatorias, filtros,
-  plazos y operaciones del dictaminador.
+  plazos, incluidos festivos en el calculo, y operaciones del dictaminador.
 - tests/Feature/ExampleTest.php: prueba de ejemplo HTTP de Laravel.
 - tests/Feature/NotificationControllerTest.php: verifica la bandeja de
   notificaciones.
@@ -409,6 +432,9 @@ definen en los modelos y migraciones indicados arriba.
   administrativo de inconformidades.
 - tests/Feature/Admin/ReportControllerTest.php: verifica la generacion de
   reportes administrativos.
+- tests/Feature/Admin/UserReviewControllerTest.php: verifica la consulta de
+  datos de registro y la aprobacion o rechazo definitivo por los perfiles
+  autorizados.
 - tests/Feature/Dictaminador/InconformidadControllerTest.php: verifica la
   resolucion de inconformidades por dictaminadores.
 - tests/Feature/Services/AdminActivityReportTest.php: verifica los calculos del

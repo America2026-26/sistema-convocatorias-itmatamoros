@@ -11,6 +11,8 @@ use App\Models\CatalogoSalario;
 use App\Models\Convocatoria;
 use App\Services\CatalogoExcelExporter;
 use App\Services\CatalogoExcelImporter;
+use App\Services\OneDriveDocumentStorage;
+use App\Services\OneDriveStoragePaths;
 use App\Services\TeachingPlazaAvailability;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -24,6 +26,11 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\RichText\RichText;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -70,8 +77,11 @@ class CatalogoExcelController extends Controller
         ]);
     }
 
-    public function store(Request $request, CatalogoExcelImporter $importer): RedirectResponse
-    {
+    public function store(
+        Request $request,
+        CatalogoExcelImporter $importer,
+        OneDriveStoragePaths $storagePaths,
+    ): RedirectResponse {
         $data = $request->validate([
             'archivo_plazas' => [
                 'nullable',
@@ -161,10 +171,11 @@ class CatalogoExcelController extends Controller
             foreach ($imports as $type => $import) {
                 $file = $import['file'];
                 $extension = strtolower($file->getClientOriginalExtension());
+                $path = $storagePaths->catalogoExcel($type, (string) Str::uuid(), $extension);
                 $path = $file->storeAs(
-                    'catalogos-excel/'.$type,
-                    Str::uuid().'.'.$extension,
-                    'local',
+                    dirname($path),
+                    basename($path),
+                    OneDriveDocumentStorage::SYNC_DISK,
                 );
 
                 if (! is_string($path) || $path === '') {
@@ -173,6 +184,7 @@ class CatalogoExcelController extends Controller
 
                 $storedFiles[$type] = [
                     'path' => $path,
+                    'disk' => OneDriveDocumentStorage::SYNC_DISK,
                     'name' => mb_substr($file->getClientOriginalName(), 0, 255),
                     'rows' => $import['rows'],
                 ];
@@ -232,6 +244,7 @@ class CatalogoExcelController extends Controller
                         'publicado_por' => $request->user()->id,
                         'nombre_archivo' => $file['name'],
                         'ruta_archivo' => $file['path'],
+                        'storage_disk' => $file['disk'],
                         'registros_importados' => count($file['rows']),
                         'es_actual' => true,
                     ]);
@@ -246,7 +259,7 @@ class CatalogoExcelController extends Controller
         } catch (Throwable $exception) {
             // La transacción no revierte operaciones del sistema de archivos.
             foreach ($storedFiles as $file) {
-                if (! Storage::disk('local')->delete($file['path'])) {
+                if (! Storage::disk($file['disk'])->delete($file['path'])) {
                     Log::error('No se pudo limpiar un archivo de catálogo tras fallar su importación.', [
                         'path' => $file['path'],
                         'exception' => $exception->getMessage(),
@@ -327,15 +340,15 @@ class CatalogoExcelController extends Controller
     {
         abort_unless(array_key_exists($archivo->tipo, CatalogoExcel::TYPES), 404);
 
-        $disk = Storage::disk('local');
         $wasCurrent = false;
 
-        DB::transaction(function () use ($request, $archivo, $disk, &$wasCurrent): void {
+        DB::transaction(function () use ($request, $archivo, &$wasCurrent): void {
             CatalogoExcelTipo::query()
                 ->whereKey($archivo->tipo)
                 ->lockForUpdate()
                 ->firstOrFail();
             $archivo = CatalogoExcel::query()->lockForUpdate()->findOrFail($archivo->id);
+            $disk = Storage::disk($archivo->storage_disk ?: 'local');
 
             if ($disk->exists($archivo->ruta_archivo) && ! $disk->delete($archivo->ruta_archivo)) {
                 throw new RuntimeException('No fue posible eliminar el archivo privado del catálogo.');
@@ -380,7 +393,7 @@ class CatalogoExcelController extends Controller
 
     public function download(CatalogoExcel $archivo): StreamedResponse
     {
-        $disk = Storage::disk('local');
+        $disk = Storage::disk($archivo->storage_disk ?: 'local');
         abort_unless($disk->exists($archivo->ruta_archivo), 404);
 
         $extension = strtolower(pathinfo($archivo->nombre_archivo, PATHINFO_EXTENSION));
@@ -399,6 +412,246 @@ class CatalogoExcelController extends Controller
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-store',
         ]);
+    }
+
+    public function openInExcel(CatalogoExcel $archivo): RedirectResponse|BinaryFileResponse
+    {
+        abort_unless(array_key_exists($archivo->tipo, CatalogoExcel::TYPES), 404);
+        $disk = Storage::disk($archivo->storage_disk ?: 'local');
+        abort_unless($disk->exists($archivo->ruta_archivo), 404);
+
+        $webBaseUrl = config('services.onedrive.web_base_url');
+        if (is_string($webBaseUrl) && trim($webBaseUrl) !== '') {
+            $segments = array_map(
+                'rawurlencode',
+                array_values(array_filter(
+                    explode('/', str_replace('\\', '/', trim($archivo->ruta_archivo, '/'))),
+                    static fn (string $segment): bool => $segment !== '',
+                )),
+            );
+
+            return redirect()->away(rtrim(trim($webBaseUrl), '/').'/'.implode('/', $segments));
+        }
+
+        $absoluteFileUrl = route('admin.catalogos-excel.download', $archivo);
+        $desktopProtocol = 'ms-excel:ofe|u|'.$absoluteFileUrl;
+
+        if (str_starts_with(config('app.url', ''), 'http://localhost') === false) {
+            return redirect()->away($desktopProtocol);
+        }
+
+        return response()->file($disk->path($archivo->ruta_archivo), [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition' => 'inline; filename="'.Str::ascii($archivo->nombre_archivo).'"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ])->setPrivate();
+    }
+
+    public function preview(CatalogoExcel $archivo): JsonResponse
+    {
+        abort_unless(array_key_exists($archivo->tipo, CatalogoExcel::TYPES), 404);
+        $disk = Storage::disk($archivo->storage_disk ?: 'local');
+        abort_unless($disk->exists($archivo->ruta_archivo), 404);
+
+        $spreadsheet = $this->loadCatalogSpreadsheet($archivo);
+
+        try {
+            $sheet = $spreadsheet->getActiveSheet();
+            $highestRow = min($sheet->getHighestDataRow(), 500);
+            $highestColumnIndex = Coordinate::columnIndexFromString(
+                $sheet->getHighestDataColumn(),
+            );
+            $highestColumnIndex = min($highestColumnIndex, 50);
+            $highestColumn = Coordinate::stringFromColumnIndex($highestColumnIndex);
+            $rows = $highestRow > 0
+                ? $sheet->rangeToArray("A1:{$highestColumn}{$highestRow}", null, true, false, false)
+                : [];
+            $rows = array_map(
+                static fn (array $row): array => array_map(
+                    static fn (mixed $value): mixed => $value instanceof RichText
+                        ? $value->getPlainText()
+                        : $value,
+                    $row,
+                ),
+                $rows,
+            );
+
+            return response()->json([
+                'hoja' => $sheet->getTitle(),
+                'filas' => $rows,
+                'limitado' => $sheet->getHighestDataRow() > 500
+                    || $highestColumnIndex < Coordinate::columnIndexFromString(
+                        $sheet->getHighestDataColumn(),
+                    ),
+                'archivo' => [
+                    'id' => $archivo->id,
+                    'nombre' => $archivo->nombre_archivo,
+                    'tipo' => CatalogoExcel::TYPES[$archivo->tipo],
+                    'vigente' => $archivo->es_actual,
+                ],
+            ]);
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+        }
+    }
+
+    public function updateSpreadsheet(
+        Request $request,
+        CatalogoExcel $archivo,
+        CatalogoExcelImporter $importer,
+        OneDriveStoragePaths $storagePaths,
+    ): RedirectResponse|JsonResponse {
+        abort_unless(array_key_exists($archivo->tipo, CatalogoExcel::TYPES), 404);
+
+        $data = $request->validate([
+            'celdas' => ['required', 'array', 'min:1', 'max:5000'],
+            'celdas.*.fila' => ['required', 'integer', 'min:1', 'max:500'],
+            'celdas.*.columna' => ['required', 'integer', 'min:1', 'max:50'],
+            'celdas.*.valor' => ['nullable', 'string', 'max:10000'],
+        ], [
+            'celdas.required' => 'No se recibieron cambios para guardar.',
+            'celdas.min' => 'No se recibieron cambios para guardar.',
+            'celdas.max' => 'Solo puedes guardar hasta 5,000 celdas modificadas por edición.',
+        ]);
+
+        $disk = Storage::disk($archivo->storage_disk ?: 'local');
+        abort_unless($disk->exists($archivo->ruta_archivo), 404);
+
+        $spreadsheet = $this->loadCatalogSpreadsheet($archivo);
+        $temporaryPath = tempnam(storage_path('app'), 'catalogo-editado-');
+
+        if ($temporaryPath === false) {
+            $spreadsheet->disconnectWorksheets();
+
+            throw new RuntimeException('No fue posible preparar el Excel editado.');
+        }
+
+        try {
+            $sheet = $spreadsheet->getActiveSheet();
+
+            foreach ($data['celdas'] as $cell) {
+                $column = Coordinate::stringFromColumnIndex((int) $cell['columna']);
+                $sheet->setCellValue(
+                    $column.(int) $cell['fila'],
+                    $cell['valor'] ?? null,
+                );
+            }
+
+            (new Xlsx($spreadsheet))->save($temporaryPath);
+            $contents = file_get_contents($temporaryPath);
+
+            if (! is_string($contents) || $contents === '') {
+                throw new RuntimeException('No se pudo generar el Excel editado.');
+            }
+
+            $storedPath = $storagePaths->catalogoExcel(
+                $archivo->tipo,
+                (string) Str::uuid(),
+                'xlsx',
+            );
+            if (! Storage::disk(OneDriveDocumentStorage::SYNC_DISK)->put($storedPath, $contents)) {
+                throw new RuntimeException('No fue posible guardar la nueva versión del Excel.');
+            }
+
+            $editedFile = UploadedFile::fake()->createWithContent(
+                pathinfo($archivo->nombre_archivo, PATHINFO_FILENAME).'-editado.xlsx',
+                $contents,
+            );
+            $rows = match ($archivo->tipo) {
+                CatalogoExcel::TYPE_POSITIONS => $importer->parsePlazas($editedFile),
+                CatalogoExcel::TYPE_SALARIES => $importer->parseSalarios($editedFile),
+                CatalogoExcel::TYPE_NON_TEACHING_POSITIONS => $importer->parsePlazasNoDocentes($editedFile),
+                CatalogoExcel::TYPE_NON_TEACHING_SALARIES => $importer->parseSalariosNoDocentes($editedFile),
+            };
+
+            if (in_array($archivo->tipo, [
+                CatalogoExcel::TYPE_POSITIONS,
+                CatalogoExcel::TYPE_NON_TEACHING_POSITIONS,
+            ], true)) {
+                $personnelType = $archivo->tipo === CatalogoExcel::TYPE_POSITIONS
+                    ? CatalogoPlaza::PERSONNEL_TEACHING
+                    : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+                $this->ensureNoDiagonalConflictWithOtherCatalog(
+                    $rows,
+                    $personnelType,
+                    $archivo->tipo,
+                );
+            }
+
+            DB::transaction(function () use ($request, $archivo, $storedPath, $rows, $data): void {
+                $archivo = CatalogoExcel::query()->lockForUpdate()->findOrFail($archivo->id);
+
+                if (in_array($archivo->tipo, [
+                    CatalogoExcel::TYPE_POSITIONS,
+                    CatalogoExcel::TYPE_NON_TEACHING_POSITIONS,
+                ], true)) {
+                    $personnelType = $archivo->tipo === CatalogoExcel::TYPE_POSITIONS
+                        ? CatalogoPlaza::PERSONNEL_TEACHING
+                        : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+                    $this->replacePlazaCatalog($rows, $personnelType);
+                } else {
+                    $personnelType = $archivo->tipo === CatalogoExcel::TYPE_SALARIES
+                        ? CatalogoPlaza::PERSONNEL_TEACHING
+                        : CatalogoPlaza::PERSONNEL_NON_TEACHING;
+                    $this->replaceSalaryCatalog($rows, $personnelType);
+                }
+
+                CatalogoExcel::query()
+                    ->where('tipo', $archivo->tipo)
+                    ->where('es_actual', true)
+                    ->update(['es_actual' => false]);
+
+                CatalogoExcel::create([
+                    'tipo' => $archivo->tipo,
+                    'publicado_por' => $request->user()->id,
+                    'nombre_archivo' => pathinfo($archivo->nombre_archivo, PATHINFO_FILENAME).'-editado.xlsx',
+                    'ruta_archivo' => $storedPath,
+                    'storage_disk' => OneDriveDocumentStorage::SYNC_DISK,
+                    'registros_importados' => count($rows),
+                    'es_actual' => true,
+                ]);
+
+                AuditLog::record('catalogo.excel_edited', $request->user(), null, [
+                    'catalogo_id' => $archivo->id,
+                    'tipo' => $archivo->tipo,
+                    'nombre_archivo' => pathinfo($archivo->nombre_archivo, PATHINFO_FILENAME).'-editado.xlsx',
+                    'celdas_modificadas' => count($data['celdas']),
+                ]);
+            });
+        } catch (Throwable $exception) {
+            if (isset($storedPath)) {
+                Storage::disk(OneDriveDocumentStorage::SYNC_DISK)->delete($storedPath);
+            }
+
+            throw $exception;
+        } finally {
+            $spreadsheet->disconnectWorksheets();
+
+            if (is_file($temporaryPath)) {
+                unlink($temporaryPath);
+            }
+        }
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'status' => 'El Excel fue editado y guardado como una nueva versión vigente.',
+            ]);
+        }
+
+        return redirect()
+            ->route('admin.catalogos-excel.index')
+            ->with('status', 'El Excel fue editado y guardado como una nueva versión vigente.');
+    }
+
+    private function loadCatalogSpreadsheet(CatalogoExcel $archivo): Spreadsheet
+    {
+        $disk = Storage::disk($archivo->storage_disk ?: 'local');
+        abort_unless($disk->exists($archivo->ruta_archivo), 404);
+
+        $reader = IOFactory::createReaderForFile($disk->path($archivo->ruta_archivo));
+
+        return $reader->load($disk->path($archivo->ruta_archivo));
     }
 
     public function downloadXlsx(CatalogoExcel $archivo, CatalogoExcelExporter $exporter): BinaryFileResponse|StreamedResponse

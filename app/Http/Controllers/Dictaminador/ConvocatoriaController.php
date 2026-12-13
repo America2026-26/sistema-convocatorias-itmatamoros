@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Dictaminador;
 
 use App\Http\Controllers\Controller;
 use App\Models\Convocatoria;
+use App\Models\Postulacion;
 use Illuminate\View\View;
 
 class ConvocatoriaController extends Controller
@@ -16,7 +17,7 @@ class ConvocatoriaController extends Controller
                 ->withCount([
                     'postulaciones',
                     'postulaciones as pendientes_count' => fn ($query) => $query
-                        ->where('estatus', 'pendiente'),
+                        ->where('estatus', Postulacion::STATUS_ADMIN_APPROVED),
                 ])
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')

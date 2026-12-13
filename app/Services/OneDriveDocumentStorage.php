@@ -15,6 +15,8 @@ class OneDriveDocumentStorage
 {
     public const DISK = 'onedrive';
 
+    public const SYNC_DISK = 'onedrive_sync';
+
     public function store(UploadedFile $file, string $filename): string
     {
         $contents = $file->get();
@@ -47,6 +49,77 @@ class OneDriveDocumentStorage
         return $itemId;
     }
 
+    public function contents(string $disk, string $path): ?string
+    {
+        if (in_array($disk, ['local', self::SYNC_DISK], true)) {
+            $fileDisk = Storage::disk($disk);
+
+            if (! $fileDisk->exists($path)) {
+                return null;
+            }
+
+            return $fileDisk->get($path);
+        }
+
+        if ($disk !== self::DISK) {
+            throw new RuntimeException('El expediente utiliza un proveedor de almacenamiento no compatible.');
+        }
+
+        $user = rawurlencode($this->requiredConfig('user'));
+        $itemId = rawurlencode($path);
+        $url = "https://graph.microsoft.com/v1.0/users/{$user}/drive/items/{$itemId}/content";
+        $response = $this->graphRequest()->get($url);
+
+        if ($response->notFound()) {
+            return null;
+        }
+
+        return $response->throw()->body();
+    }
+
+    public function copyToSync(string $sourceDisk, string $sourcePath, string $destinationPath): bool
+    {
+        if ($sourceDisk === self::SYNC_DISK && $sourcePath === $destinationPath) {
+            return false;
+        }
+
+        $contents = $this->contents($sourceDisk, $sourcePath);
+
+        if ($contents === null) {
+            if (Storage::disk(self::SYNC_DISK)->exists($destinationPath)) {
+                return false;
+            }
+
+            throw new RuntimeException('No se encontró el archivo de origen ni una copia verificada en OneDrive.');
+        }
+
+        $destinationDisk = Storage::disk(self::SYNC_DISK);
+
+        if ($destinationDisk->exists($destinationPath)) {
+            $destinationContents = $destinationDisk->get($destinationPath);
+
+            if (! hash_equals(hash('sha256', $contents), hash('sha256', $destinationContents))) {
+                throw new RuntimeException('El destino de OneDrive ya existe con contenido diferente.');
+            }
+
+            return false;
+        }
+
+        if (! $destinationDisk->put($destinationPath, $contents)) {
+            throw new RuntimeException('No se pudo copiar el archivo al almacenamiento sincronizado de OneDrive.');
+        }
+
+        $copiedContents = $destinationDisk->get($destinationPath);
+
+        if (! hash_equals(hash('sha256', $contents), hash('sha256', $copiedContents))) {
+            $destinationDisk->delete($destinationPath);
+
+            throw new RuntimeException('No se pudo verificar la copia del archivo en OneDrive.');
+        }
+
+        return true;
+    }
+
     public function response(
         string $disk,
         string $path,
@@ -60,11 +133,11 @@ class OneDriveDocumentStorage
             'Cache-Control' => 'private, no-store',
         ];
 
-        if ($disk === 'local') {
-            $localDisk = Storage::disk('local');
-            abort_unless($localDisk->exists($path), 404);
+        if (in_array($disk, ['local', self::SYNC_DISK], true)) {
+            $fileDisk = Storage::disk($disk);
+            abort_unless($fileDisk->exists($path), 404);
 
-            return response()->file($localDisk->path($path), $headers)->setPrivate();
+            return response()->file($fileDisk->path($path), $headers)->setPrivate();
         }
 
         if ($disk !== self::DISK) {
@@ -87,8 +160,8 @@ class OneDriveDocumentStorage
 
     public function delete(string $disk, string $path): bool
     {
-        if ($disk === 'local') {
-            return Storage::disk('local')->delete($path);
+        if (in_array($disk, ['local', self::SYNC_DISK], true)) {
+            return Storage::disk($disk)->delete($path);
         }
 
         if ($disk !== self::DISK) {

@@ -17,7 +17,9 @@ class AuthenticationAndRolesTest extends TestCase
     {
         $this->get('/registro')
             ->assertOk()
-            ->assertSee('Diagonal asignada')
+            ->assertSee('Diagonal institucional')
+            ->assertSee('maxlength="6"', false)
+            ->assertSee('La cuenta quedará pendiente de aprobación')
             ->assertSee('name="diagonal"', false)
             ->assertDontSee('name="plaza_jornada"', false)
             ->assertDontSee('name="clave_presupuestal"', false)
@@ -53,9 +55,9 @@ class AuthenticationAndRolesTest extends TestCase
             ->assertSee('aria-controls="password_confirmation"', false);
     }
 
-    public function test_registration_persists_profile_and_assigns_only_the_user_role(): void
+    public function test_registration_creates_a_pending_account_without_starting_a_session(): void
     {
-        $this->createCatalogPlaza('PLAZA-E3817-001');
+        $plaza = $this->createCatalogPlaza('PLAZA-E3817-001');
 
         $response = $this->post('/registro', [
             'nombre' => 'ANA',
@@ -65,37 +67,40 @@ class AuthenticationAndRolesTest extends TestCase
             'curp' => 'abcd001231hdfxxx01',
             'rfc' => 'abc001231xyz',
             'tipo_usuario' => 'aspirante_docente',
-            'diagonal' => 'DIA-PLAZA-E3817-001',
+            'diagonal' => $plaza->diagonal,
             'email' => 'ANA@example.com',
             'password' => 'password-seguro',
             'password_confirmation' => 'password-seguro',
             'role' => User::ROLE_ADMIN,
+            'account_status' => User::ACCOUNT_STATUS_APPROVED,
         ]);
 
-        $response->assertRedirect(route('dashboard'));
+        $response->assertRedirect(route('login'))
+            ->assertSessionHas('status', 'Tu solicitud fue enviada. Recursos Humanos o administración deberá aprobarla antes de que puedas iniciar sesión.');
 
         $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
         $this->assertSame('ANA LOPEZ RUIZ', $user->name);
         $this->assertSame(User::SEX_WOMAN, $user->sexo);
         $this->assertSame('ABCD001231HDFXXX01', $user->curp);
         $this->assertSame('ABC001231XYZ', $user->rfc);
-        $this->assertSame('DIA-PLAZA-E3817-001', $user->diagonal);
+        $this->assertSame($plaza->diagonal, $user->diagonal);
         $this->assertArrayNotHasKey('diagonal', $user->toArray());
         $this->assertArrayNotHasKey('rfc', $user->toArray());
         $this->assertSame('aspirante_docente', $user->tipo_usuario);
         $this->assertSame('E3817', $user->plaza_jornada);
         $this->assertSame(User::ROLE_USER, $user->role);
+        $this->assertSame(User::ACCOUNT_STATUS_PENDING, $user->account_status);
         $this->assertTrue(Hash::check('password-seguro', $user->password));
-        $this->assertAuthenticatedAs($user);
+        $this->assertGuest();
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'user.created',
             'user_id' => $user->id,
         ]);
     }
 
-    public function test_registration_requires_a_diagonal_and_matching_personal_data(): void
+    public function test_registration_accepts_identity_data_that_does_not_match_the_catalog(): void
     {
-        $this->createCatalogPlaza('PLAZA-E3817-001');
+        $plaza = $this->createCatalogPlaza('PLAZA-E3817-001');
 
         $attributes = [
             'nombre' => 'Ana',
@@ -115,28 +120,32 @@ class AuthenticationAndRolesTest extends TestCase
             ->assertRedirect('/registro')
             ->assertSessionHasErrors('diagonal');
 
-        $attributes['diagonal'] = 'DIA-PLAZA-E3817-001';
+        $attributes['diagonal'] = $plaza->diagonal;
         $attributes['rfc'] = 'XYZ001231ABC';
 
         $this->from('/registro')->post('/registro', $attributes)
-            ->assertRedirect('/registro')
-            ->assertSessionHasErrors('diagonal')
-            ->assertSessionHasErrors([
-                'diagonal' => 'La diagonal y los datos personales no coinciden con el catálogo vigente. Verifica tu información o comunícate con la jefa de Recursos Humanos.',
-            ]);
+            ->assertRedirect(route('login'))
+            ->assertSessionHasNoErrors();
 
-        $this->assertDatabaseCount('users', 0);
+        $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
+        $this->assertSame('XYZ001231ABC', $user->rfc);
+        $this->assertSame(User::ACCOUNT_STATUS_PENDING, $user->account_status);
+        $this->assertGuest();
+
+        $duplicateDiagonal = $attributes;
+        $duplicateDiagonal['curp'] = 'QRST001231HDFXXX02';
+        $duplicateDiagonal['rfc'] = 'QRST001231XYZ';
+        $duplicateDiagonal['email'] = 'otra@example.com';
+
+        $this->from('/registro')->post('/registro', $duplicateDiagonal)
+            ->assertRedirect('/registro')
+            ->assertSessionHasErrors('diagonal');
+
+        $this->assertDatabaseCount('users', 1);
     }
 
-    public function test_registration_rejects_a_vacant_plaza_with_the_personal_data_mismatch_error(): void
+    public function test_registration_rejects_a_diagonal_that_is_not_in_the_catalog(): void
     {
-        $plaza = $this->createCatalogPlaza('PLAZA-E3817-001');
-        $plaza->forceFill([
-            'nombre' => null,
-            'rfc' => null,
-            'curp' => null,
-        ])->save();
-
         $this->from('/registro')->post('/registro', [
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
@@ -145,25 +154,77 @@ class AuthenticationAndRolesTest extends TestCase
             'curp' => 'ABCD001231HDFXXX01',
             'rfc' => 'ABC001231XYZ',
             'tipo_usuario' => 'aspirante_docente',
-            'diagonal' => 'DIA-PLAZA-E3817-001',
+            'diagonal' => 'ABC123',
             'email' => 'ana@example.com',
             'password' => 'password-seguro',
             'password_confirmation' => 'password-seguro',
         ])->assertRedirect('/registro')
-            ->assertSessionHasErrors([
-                'diagonal' => 'La diagonal y los datos personales no coinciden con el catálogo vigente. Verifica tu información o comunícate con la jefa de Recursos Humanos.',
-            ]);
+            ->assertSessionHasErrors('diagonal');
+
+        $this->assertDatabaseMissing('users', ['email' => 'ana@example.com']);
+    }
+
+    public function test_registration_requires_a_six_character_diagonal(): void
+    {
+        $attributes = [
+            'nombre' => 'Ana',
+            'apellido_paterno' => 'López',
+            'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_MAN,
+            'curp' => 'ABCD001231HDFXXX01',
+            'rfc' => 'ABC001231XYZ',
+            'tipo_usuario' => 'aspirante_docente',
+            'email' => 'ana@example.com',
+            'password' => 'password-seguro',
+            'password_confirmation' => 'password-seguro',
+        ];
+
+        foreach (['ABCDE', 'ABCDEFG'] as $diagonal) {
+            $this->from('/registro')->post('/registro', [
+                ...$attributes,
+                'diagonal' => $diagonal,
+            ])->assertRedirect('/registro')
+                ->assertSessionHasErrors('diagonal');
+        }
 
         $this->assertDatabaseCount('users', 0);
     }
 
+    public function test_registration_accepts_a_catalog_diagonal_without_catalog_identity_data(): void
+    {
+        $plaza = $this->createCatalogPlaza('PLAZA-E3817-001');
+        $plaza->forceFill([
+            'nombre' => null,
+            'rfc' => null,
+            'curp' => null,
+        ])->save();
+
+        $this->post('/registro', [
+            'nombre' => 'Ana',
+            'apellido_paterno' => 'López',
+            'apellido_materno' => 'Ruiz',
+            'sexo' => User::SEX_MAN,
+            'curp' => 'ABCD001231HDFXXX01',
+            'rfc' => 'ABC001231XYZ',
+            'tipo_usuario' => 'aspirante_docente',
+            'diagonal' => $plaza->diagonal,
+            'email' => 'ana@example.com',
+            'password' => 'password-seguro',
+            'password_confirmation' => 'password-seguro',
+        ])->assertRedirect(route('login'));
+
+        $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
+        $this->assertSame('E3817', $user->plaza_jornada);
+        $this->assertSame(User::ACCOUNT_STATUS_PENDING, $user->account_status);
+    }
+
     public function test_non_teaching_registration_derives_its_key_from_the_diagonal(): void
     {
-        $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
+        $plaza = $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
 
         $this->get('/registro')
             ->assertOk()
-            ->assertSee('Diagonal asignada')
+            ->assertSee('Diagonal institucional')
             ->assertDontSee('name="clave_presupuestal"', false);
 
         $this->post('/registro', [
@@ -174,37 +235,50 @@ class AuthenticationAndRolesTest extends TestCase
             'curp' => 'abcd001231hdfxxx01',
             'rfc' => 'abc001231xyz',
             'tipo_usuario' => 'aspirante_no_docente',
-            'diagonal' => 'DIA-ND-001',
+            'diagonal' => $plaza->diagonal,
             'email' => 'ana@example.com',
             'password' => 'password-seguro',
             'password_confirmation' => 'password-seguro',
-        ])->assertRedirect(route('dashboard'));
+        ])->assertRedirect(route('login'));
 
         $user = User::query()->where('email', 'ana@example.com')->firstOrFail();
 
         $this->assertSame('aspirante_no_docente', $user->tipo_usuario);
         $this->assertNull($user->plaza_jornada);
         $this->assertSame('ND-001', $user->clave_presupuestal);
+        $this->assertSame(User::ACCOUNT_STATUS_PENDING, $user->account_status);
         $this->assertSame(User::SEX_MAN, $user->sexo);
+        $this->assertGuest();
     }
 
-    public function test_non_teaching_registration_rejects_a_diagonal_from_another_personnel_catalog(): void
+    public function test_registration_rejects_diagonals_from_the_other_personnel_catalog(): void
     {
-        $this->createCatalogPlaza('PLAZA-E3817-001');
-        $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
+        $teachingPlaza = $this->createCatalogPlaza('PLAZA-E3817-001');
+        $nonTeachingPlaza = $this->createCatalogPlaza('ND-001', CatalogoPlaza::PERSONNEL_NON_TEACHING);
 
-        $this->from('/registro')->post('/registro', [
+        $attributes = [
             'nombre' => 'Ana',
             'apellido_paterno' => 'López',
             'apellido_materno' => 'Ruiz',
             'sexo' => User::SEX_MAN,
             'curp' => 'abcd001231hdfxxx01',
             'rfc' => 'abc001231xyz',
-            'tipo_usuario' => 'aspirante_no_docente',
-            'diagonal' => 'DIA-PLAZA-E3817-001',
             'email' => 'ana@example.com',
             'password' => 'password-seguro',
             'password_confirmation' => 'password-seguro',
+        ];
+
+        $this->from('/registro')->post('/registro', [
+            ...$attributes,
+            'tipo_usuario' => 'aspirante_docente',
+            'diagonal' => $nonTeachingPlaza->diagonal,
+        ])->assertRedirect('/registro')
+            ->assertSessionHasErrors('diagonal');
+
+        $this->from('/registro')->post('/registro', [
+            ...$attributes,
+            'tipo_usuario' => 'aspirante_no_docente',
+            'diagonal' => $teachingPlaza->diagonal,
         ])->assertRedirect('/registro')
             ->assertSessionHasErrors('diagonal');
 
@@ -304,6 +378,30 @@ class AuthenticationAndRolesTest extends TestCase
         ]);
     }
 
+    public function test_unapproved_accounts_cannot_start_a_login_session(): void
+    {
+        foreach ([
+            User::ACCOUNT_STATUS_PENDING,
+            User::ACCOUNT_STATUS_REJECTED,
+        ] as $status) {
+            $user = User::factory()->create([
+                'email' => $status.'@example.com',
+                'password' => 'password-seguro',
+            ]);
+            $user->forceFill(['account_status' => $status])->save();
+
+            $this->from('/login')->post('/login', [
+                'email' => $user->email,
+                'password' => 'password-seguro',
+            ])->assertRedirect('/login')
+                ->assertSessionHasErrors('email');
+
+            $this->assertGuest();
+        }
+
+        $this->assertDatabaseMissing('audit_logs', ['event' => 'auth.login']);
+    }
+
     public function test_invalid_login_does_not_create_a_successful_login_record(): void
     {
         User::factory()->create(['email' => 'ana@example.com']);
@@ -369,6 +467,7 @@ class AuthenticationAndRolesTest extends TestCase
             ->assertDontSee('Crear cuenta')
             ->assertDontSee('Editar')
             ->assertDontSee('Eliminar');
+        $this->get(route('admin.users.reviews.index'))->assertOk();
 
         $this->get(route('admin.users.create'))->assertForbidden();
         $this->get(route('admin.users.edit', $account))->assertForbidden();
@@ -673,7 +772,7 @@ class AuthenticationAndRolesTest extends TestCase
             'nombre' => 'Ana López Ruiz',
             'rfc' => 'ABC001231XYZ',
             'curp' => 'ABCD001231HDFXXX01',
-            'diagonal' => 'DIA-'.$budgetKey,
+            'diagonal' => strtoupper(substr(hash('sha256', $personnelType.'|'.$budgetKey), 0, 6)),
             'descripcion_plaza' => 'Plaza de prueba '.$budgetKey,
         ]);
     }

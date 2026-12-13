@@ -61,6 +61,24 @@ class CalendarioControllerTest extends TestCase
             ->assertSee(route('calendario.institucional', ['mes' => '2027-03']), false);
     }
 
+    public function test_calendar_marks_non_working_events_for_human_resources(): void
+    {
+        $this->travelTo('2026-11-14 12:00:00');
+        CalendarioEvento::factory()->create([
+            'titulo' => 'Día festivo institucional',
+            'fecha' => '2026-11-20',
+            'es_no_laborable' => true,
+        ]);
+        $humanResources = User::factory()->create(['role' => User::ROLE_HR]);
+
+        $this->actingAs($humanResources)
+            ->get(route('calendario.institucional', ['mes' => '2026-11']))
+            ->assertOk()
+            ->assertSeeText('Día inhábil')
+            ->assertSee('name="es_no_laborable"', false)
+            ->assertSee('bg-amber-600', false);
+    }
+
     public function test_ajax_month_navigation_returns_calendar_content_without_a_full_page(): void
     {
         $user = User::factory()->create();

@@ -4,9 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Convocatoria;
 use App\Services\ConvocatoriaDocxPdfGenerator;
+use App\Services\OneDriveDocumentStorage;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
-use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpFoundation\Response;
 
 class ConvocatoriaPublicController extends Controller
 {
@@ -30,7 +31,8 @@ class ConvocatoriaPublicController extends Controller
     public function downloadPdf(
         Convocatoria $convocatoria,
         ConvocatoriaDocxPdfGenerator $docxPdfGenerator,
-    ): BinaryFileResponse {
+        OneDriveDocumentStorage $documentStorage,
+    ): Response {
         abort_if($convocatoria->estatus === 'Borrador', 404);
         abort_unless(
             in_array($convocatoria->tipo_personal, ['Docente', 'No docente'], true)
@@ -39,35 +41,26 @@ class ConvocatoriaPublicController extends Controller
         );
         abort_unless($docxPdfGenerator->hasTemplateAvailable($convocatoria), 404);
 
-        return response()->download(
-            $docxPdfGenerator->generatePdf($convocatoria),
+        return $documentStorage->response(
+            OneDriveDocumentStorage::SYNC_DISK,
+            $docxPdfGenerator->persistPdf($convocatoria),
             'convocatoria-'.$convocatoria->id.'.pdf',
-            [
-                'Content-Type' => 'application/pdf',
-                'X-Content-Type-Options' => 'nosniff',
-                'Cache-Control' => 'private, no-store',
-            ],
-        )->deleteFileAfterSend(true);
+            true,
+        );
     }
 
     public function previewPdf(
         Convocatoria $convocatoria,
         ConvocatoriaDocxPdfGenerator $docxPdfGenerator,
-    ): BinaryFileResponse {
+        OneDriveDocumentStorage $documentStorage,
+    ): Response {
         abort_if($convocatoria->estatus === 'Borrador', 404);
         abort_unless($docxPdfGenerator->hasTemplateAvailable($convocatoria), 404);
 
-        $response = response()->file(
-            $docxPdfGenerator->generatePdf($convocatoria),
-            [
-                'Content-Type' => 'application/pdf',
-                'X-Content-Type-Options' => 'nosniff',
-                'Cache-Control' => 'private, no-store',
-            ],
-        )->deleteFileAfterSend(true);
-        $response->setPrivate();
-        $response->headers->set('Cache-Control', 'private, no-store');
-
-        return $response;
+        return $documentStorage->response(
+            OneDriveDocumentStorage::SYNC_DISK,
+            $docxPdfGenerator->persistPdf($convocatoria),
+            'convocatoria-'.$convocatoria->id.'.pdf',
+        );
     }
 }

@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Hidden(['password', 'remember_token', 'sexo', 'rfc', 'curp', 'diagonal'])]
+#[Hidden(['password', 'remember_token', 'sexo', 'rfc', 'curp', 'diagonal', 'account_status'])]
 class User extends Authenticatable
 {
     public const ROLE_USER = 'usuario';
@@ -21,6 +21,22 @@ class User extends Authenticatable
     public const ROLE_ADMIN = 'admin';
 
     public const ROLE_HR = 'recursos_humanos';
+
+    public const ACCOUNT_STATUS_PENDING = 'pending';
+
+    public const ACCOUNT_STATUS_APPROVED = 'approved';
+
+    public const ACCOUNT_STATUS_REJECTED = 'rejected';
+
+    public const ACCOUNT_REVIEW_STATUSES = [
+        self::ACCOUNT_STATUS_PENDING,
+    ];
+
+    public const ACCOUNT_STATUS_LABELS = [
+        self::ACCOUNT_STATUS_PENDING => 'Pendiente',
+        self::ACCOUNT_STATUS_APPROVED => 'Aprobada',
+        self::ACCOUNT_STATUS_REJECTED => 'Rechazada',
+    ];
 
     public const ROLE_LABELS = [
         self::ROLE_USER => 'Usuario',
@@ -84,6 +100,11 @@ class User extends Authenticatable
         'clave_presupuestal',
         'role',
         'sexo',
+        'profile_photo_path',
+    ];
+
+    protected $attributes = [
+        'account_status' => self::ACCOUNT_STATUS_APPROVED,
     ];
 
     /**
@@ -122,6 +143,11 @@ class User extends Authenticatable
     public function roleLabel(): string
     {
         return self::ROLE_LABELS[$this->role] ?? ucfirst($this->role);
+    }
+
+    public function accountStatusLabel(): string
+    {
+        return self::ACCOUNT_STATUS_LABELS[$this->account_status] ?? ucfirst($this->account_status);
     }
 
     public function isDictaminador(): bool

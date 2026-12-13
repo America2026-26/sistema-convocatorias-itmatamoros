@@ -25,6 +25,7 @@ class CalendarioEventoControllerTest extends TestCase
             ->post(route('calendario.eventos.store'), [
                 'titulo' => $title,
                 'fecha' => '2026-11-20',
+                'es_no_laborable' => '1',
                 'descripcion' => 'Descripción inicial',
                 'mes' => '2026-11',
             ])
@@ -34,6 +35,7 @@ class CalendarioEventoControllerTest extends TestCase
         $this->assertDatabaseHas('calendario_eventos', [
             'id' => $event->id,
             'descripcion' => 'Descripción inicial',
+            'es_no_laborable' => true,
         ]);
         $this->assertSame('2026-11-20', $event->fecha->toDateString());
 
@@ -50,6 +52,7 @@ class CalendarioEventoControllerTest extends TestCase
             'id' => $event->id,
             'titulo' => $title.' actualizado',
             'descripcion' => 'Descripción actualizada',
+            'es_no_laborable' => false,
         ]);
         $this->assertSame('2026-11-21', $event->refresh()->fecha->toDateString());
 
@@ -75,17 +78,21 @@ class CalendarioEventoControllerTest extends TestCase
             ->post(route('calendario.eventos.store'), [
                 'titulo' => 'Evento de Recursos Humanos',
                 'fecha' => '2026-11-20',
+                'es_no_laborable' => true,
                 'mes' => '2026-11',
             ])
             ->assertRedirect($calendarUrl);
 
         $event = CalendarioEvento::query()->where('titulo', 'Evento de Recursos Humanos')->firstOrFail();
+        $this->assertTrue($event->es_no_laborable);
 
         $this->patch(route('calendario.eventos.update', $event), [
             'titulo' => 'Evento actualizado por Recursos Humanos',
             'fecha' => '2026-11-21',
+            'es_no_laborable' => false,
             'mes' => '2026-11',
         ])->assertRedirect($calendarUrl);
+        $this->assertFalse($event->refresh()->es_no_laborable);
 
         $this->delete(route('calendario.eventos.destroy', $event), ['mes' => '2026-11'])
             ->assertRedirect($calendarUrl);

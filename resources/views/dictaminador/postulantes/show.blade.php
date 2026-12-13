@@ -34,6 +34,18 @@
                 </div>
             </div>
 
+            @php($perfil = data_get($postulacion->informacion, 'perfil', []))
+            <section class="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
+                <h2 class="font-bold text-gray-950">Datos identificados por la persona postulante</h2>
+                <dl class="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                    <div><dt class="text-xs font-semibold text-gray-500">Nombre completo</dt><dd class="mt-1 text-gray-900">{{ $perfil['nombre_completo'] ?? $postulacion->user->name }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Clave presupuestal</dt><dd class="mt-1 text-gray-900">{{ $perfil['clave_presupuestal'] ?? $postulacion->user->clave_presupuestal ?? $postulacion->user->plaza_jornada ?? 'No proporcionada' }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Diagonal</dt><dd class="mt-1 text-gray-900">{{ $perfil['diagonal'] ?? $postulacion->user->diagonal ?? 'No proporcionada' }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Correo electrónico</dt><dd class="mt-1 break-words text-gray-900">{{ $perfil['email'] ?? $postulacion->user->email }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Antigüedad</dt><dd class="mt-1 text-gray-900">{{ $perfil['antiguedad'] ?? 'No proporcionada' }}</dd></div>
+                </dl>
+            </section>
+
             <x-postulacion-pdf-viewer
                 :postulacion="$postulacion"
                 :documents="$postulacion->documentos"
@@ -49,7 +61,7 @@
                 </p>
             @endif
 
-            @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING)
+            @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_ADMIN_APPROVED)
                 <section class="mt-6 border-t border-gray-100 pt-5">
                     <h2 class="font-bold text-gray-900">Resultado del primer filtro</h2>
                     <form action="{{ route('dictaminador.postulantes.review', $postulacion) }}" method="POST" class="mt-4 space-y-3">

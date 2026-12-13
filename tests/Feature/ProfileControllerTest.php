@@ -87,6 +87,7 @@ class ProfileControllerTest extends TestCase
 
         $photoPath = $user->refresh()->profile_photo_path;
         $this->assertNotNull($photoPath);
+        $this->assertSame('local', $user->profile_photo_storage_disk);
         Storage::disk('local')->assertExists($photoPath);
 
         $photoResponse = $this->get(route('profile.photo'));
@@ -145,6 +146,29 @@ class ProfileControllerTest extends TestCase
         $this->get(route('profile.show'))
             ->assertOk()
             ->assertDontSee('Eliminar foto');
+    }
+
+    public function test_existing_onedrive_profile_photo_is_migrated_to_local_when_viewed(): void
+    {
+        Storage::fake('local');
+        Storage::fake('onedrive_sync');
+        $user = User::factory()->create([
+            'profile_photo_path' => 'Usuarios/Perfil/foto.jpg',
+            'profile_photo_storage_disk' => 'onedrive_sync',
+        ]);
+        Storage::disk('onedrive_sync')->put(
+            $user->profile_photo_path,
+            "%PDF-1.4\nfoto de prueba\n%%EOF",
+        );
+        $this->actingAs($user);
+
+        $this->get(route('profile.photo'))
+            ->assertOk();
+
+        $user->refresh();
+        $this->assertSame('local', $user->profile_photo_storage_disk);
+        $this->assertStringStartsWith('profile-photos/'.$user->id.'/migrated-', $user->profile_photo_path);
+        Storage::disk('local')->assertExists($user->profile_photo_path);
     }
 
     public function test_profile_photo_upload_rejects_non_image_files(): void

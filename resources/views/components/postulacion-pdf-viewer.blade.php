@@ -2,6 +2,7 @@
     'postulacion',
     'documents',
     'documentRoute',
+    'routeParameters' => null,
     'heading' => 'Documentación',
     'emptyMessage' => 'No hay documentos para mostrar.',
     'legacyUrl' => null,
@@ -13,6 +14,7 @@
 @php
     $viewerId = 'postulacion-pdf-panel-'.($viewerKey ?? $postulacion->getKey());
     $frameId = 'postulacion-pdf-frame-'.($viewerKey ?? $postulacion->getKey());
+    $documentRouteParameters = $routeParameters ?? [$postulacion];
 @endphp
 
 <section class="mt-6 border-t border-gray-100 pt-5">
@@ -29,7 +31,7 @@
                                 type="button"
                                 data-pdf-viewer-toggle
                                 aria-controls="{{ $viewerId }}"
-                                data-pdf-url="{{ route($documentRoute, [$postulacion, $documento]) }}"
+                                data-pdf-url="{{ route($documentRoute, [...$documentRouteParameters, data_get($documento, 'route_value', $documento)]) }}"
                                 data-pdf-title="{{ $documento->nombre }}"
                                 aria-expanded="false"
                                 aria-label="Mostrar PDF: {{ $documento->nombre }}"

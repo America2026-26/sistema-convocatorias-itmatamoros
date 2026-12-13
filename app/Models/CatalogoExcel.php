@@ -33,6 +33,7 @@ class CatalogoExcel extends Model
         'publicado_por',
         'nombre_archivo',
         'ruta_archivo',
+        'storage_disk',
         'registros_importados',
         'es_actual',
     ];

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Jobs\GenerateConvocatoriaPdf;
+use App\Models\CalendarioEvento;
 use App\Models\CatalogoPlaza;
 use App\Models\CatalogoSalario;
 use App\Models\Convocatoria;
@@ -10,6 +11,7 @@ use App\Models\Inconformidad;
 use App\Models\Postulacion;
 use App\Models\User;
 use App\Services\ConvocatoriaDocxPdfGenerator;
+use App\Services\ConvocatoriaScheduleService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Queue;
@@ -24,6 +26,21 @@ class DictaminadorWorkspaceTest extends TestCase
     public function test_creating_convocatoria_defaults_close_date_to_ten_business_days(): void
     {
         $this->travelTo('2026-09-14 12:00:00');
+        CalendarioEvento::factory()->create([
+            'titulo' => 'Feriado durante recepción',
+            'fecha' => '2026-09-18',
+            'es_no_laborable' => true,
+        ]);
+        CalendarioEvento::factory()->create([
+            'titulo' => 'Feriado durante vigencia',
+            'fecha' => '2026-11-12',
+            'es_no_laborable' => true,
+        ]);
+        CalendarioEvento::factory()->create([
+            'titulo' => 'Cierre institucional durante vigencia',
+            'fecha' => '2026-11-13',
+            'es_no_laborable' => true,
+        ]);
         CatalogoPlaza::query()->create([
             'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
             'clave_presupuestal' => 'DOC-E3817-DEADLINE',
@@ -60,7 +77,8 @@ class DictaminadorWorkspaceTest extends TestCase
                 'tipo_concurso' => 'Abierta',
             ]))
             ->assertOk()
-            ->assertSee('12/11/2026')
+            ->assertSee('29/09/2026')
+            ->assertSee('16/11/2026')
             ->assertSee('data-publication-validity-days="60"', false);
 
         $this->actingAs($admin)
@@ -69,15 +87,40 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $convocatoria = Convocatoria::query()->firstOrFail();
         $this->assertSame('2026-09-14', $convocatoria->fecha_inicio->format('Y-m-d'));
-        $this->assertSame('2026-09-28', $convocatoria->fecha_fin->format('Y-m-d'));
+        $this->assertSame('2026-09-29', $convocatoria->fecha_fin->format('Y-m-d'));
         $this->assertSame('2026-09-14', $convocatoria->detalles_especificos['fecha_recepcion_inicio']);
-        $this->assertSame('2026-09-28', $convocatoria->detalles_especificos['fecha_recepcion_fin']);
-        $this->assertSame('2026-11-12', $convocatoria->detalles_especificos['fecha_fin_vigencia']);
-        $this->assertSame('2026-11-12', $convocatoria->detalles_especificos['fecha_limite_dictamenes']);
+        $this->assertSame('2026-09-29', $convocatoria->detalles_especificos['fecha_recepcion_fin']);
+        $this->assertSame('2026-11-16', $convocatoria->detalles_especificos['fecha_fin_vigencia']);
+        $this->assertSame('2026-11-16', $convocatoria->detalles_especificos['fecha_limite_dictamenes']);
+        $this->assertSame('2026-09-30', $convocatoria->detalles_especificos['cronograma']['fecha_inicio_revision']);
+        $this->assertSame('2026-11-16', $convocatoria->detalles_especificos['cronograma']['fecha_limite_global']);
+        $this->assertSame(60, $convocatoria->detalles_especificos['cronograma']['dias_totales_maximos']);
         $this->assertSame('12:00', $convocatoria->detalles_especificos['hora_inicio_m']);
         $this->assertSame('14:00', $convocatoria->detalles_especificos['hora_fin_m']);
         $this->assertSame('16:00', $convocatoria->detalles_especificos['hora_inicio_v']);
         $this->assertSame('19:00', $convocatoria->detalles_especificos['hora_fin_v']);
+    }
+
+    public function test_schedule_keeps_preliminary_review_between_fifteen_and_thirty_business_days(): void
+    {
+        $this->travelTo('2026-09-14 12:00:00');
+        $convocatoria = $this->createConvocatoria([
+            'estatus' => 'Cerrada',
+            'fecha_inicio' => '2026-09-14',
+            'fecha_fin' => '2026-09-29',
+            'fecha_publicacion' => '2026-09-14',
+        ]);
+        $scheduleService = app(ConvocatoriaScheduleService::class);
+        $schedule = $scheduleService->calculate($convocatoria);
+
+        $this->assertSame('2026-11-12', $schedule['fecha_limite_global']);
+        $this->assertSame(
+            '2026-09-30',
+            $schedule['fecha_inicio_revision'],
+        );
+        $this->assertArrayHasKey('fecha_preliminar_minima', $schedule);
+        $this->assertArrayHasKey('fecha_preliminar_maxima', $schedule);
+        $this->assertSame('dias habiles', $schedule['unidad_revision']);
     }
 
     public function test_convocatoria_number_uses_a_prefix_for_its_classification(): void
@@ -307,7 +350,11 @@ class DictaminadorWorkspaceTest extends TestCase
             ])
             ->assertRedirect(route('admin.convocatorias.index'));
 
-        $this->assertSame('Convocatoria actualizada', $convocatoria->refresh()->titulo);
+        $convocatoria->refresh();
+        $this->assertSame(
+            $convocatoria->numero_convocatoria.' - '.$convocatoria->detalles_especificos['clave_presupuestal'],
+            $convocatoria->titulo,
+        );
         $this->assertSame('DIA-E3617-UPDATE', $convocatoria->detalles_especificos['diagonal']);
         $this->assertSame(
             'Descripción editada manualmente',
@@ -438,24 +485,19 @@ class DictaminadorWorkspaceTest extends TestCase
         }
     }
 
-    public function test_pdf_generation_job_removes_its_temporary_output(): void
+    public function test_pdf_generation_job_persists_the_generated_pdf(): void
     {
         $convocatoria = $this->createConvocatoria();
-        $pdfPath = tempnam(storage_path('app'), 'convocatoria-pdf-job-test-');
-        $this->assertNotFalse($pdfPath);
-        file_put_contents($pdfPath, '%PDF-1.4');
-
+        Storage::fake('onedrive_sync');
         $docxPdfGenerator = $this->mock(ConvocatoriaDocxPdfGenerator::class);
         $docxPdfGenerator->shouldReceive('hasTemplateAvailable')
             ->once()
             ->andReturnTrue();
-        $docxPdfGenerator->shouldReceive('generatePdf')
+        $docxPdfGenerator->shouldReceive('persistPdf')
             ->once()
-            ->andReturn($pdfPath);
+            ->with($convocatoria);
 
         (new GenerateConvocatoriaPdf($convocatoria->id))->handle($docxPdfGenerator);
-
-        $this->assertFileDoesNotExist($pdfPath);
     }
 
     public function test_convocatoria_number_is_generated_when_the_request_omits_it(): void
@@ -647,7 +689,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $convocatoria = Convocatoria::query()->firstOrFail();
         $details = $convocatoria->detalles_especificos;
         $this->assertSame(
-            'DOC-E3817-001 - Profesor de sistemas especializado',
+            'CAD001/2026 - DOC-E3817-001',
             $convocatoria->titulo,
         );
         $this->assertSame('2026-12-01', $convocatoria->fecha_publicacion->toDateString());
@@ -865,7 +907,7 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $convocatoria = Convocatoria::query()->where('tipo_personal', 'No docente')->firstOrFail();
         $this->assertSame(
-            $sharedKey.' - Plaza no docente compartida',
+            $convocatoria->numero_convocatoria.' - '.$sharedKey,
             $convocatoria->titulo,
         );
         $this->assertSame('Plaza no docente compartida', $convocatoria->detalles_especificos['descripcion_plaza']);
@@ -890,7 +932,7 @@ class DictaminadorWorkspaceTest extends TestCase
             ->where('tipo_personal', 'Docente')
             ->firstOrFail();
         $this->assertSame(
-            $sharedKey.' - Plaza docente compartida',
+            $teachingConvocatoria->numero_convocatoria.' - '.$sharedKey,
             $teachingConvocatoria->titulo,
         );
         $this->assertSame($sharedKey, $teachingConvocatoria->detalles_especificos['clave_presupuestal']);
@@ -972,7 +1014,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $postulacion = Postulacion::create([
             'convocatoria_id' => $convocatoria->id,
             'user_id' => $applicant->id,
-            'estatus' => Postulacion::STATUS_PENDING,
+            'estatus' => Postulacion::STATUS_ADMIN_APPROVED,
             'documento_path' => $documentPath,
             'documento_storage_disk' => Postulacion::DOCUMENT_STORAGE_DISK_LOCAL,
         ]);
@@ -1003,6 +1045,62 @@ class DictaminadorWorkspaceTest extends TestCase
             ->assertSee('El cierre previsto rebasa el límite general');
     }
 
+    public function test_admin_convocatoria_search_finds_title_number_and_diagonal(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $titleMatch = $this->createConvocatoria([
+            'titulo' => 'CAD999/2026 - E3817',
+            'numero_convocatoria' => 'CAD999/2026',
+            'detalles_especificos' => ['diagonal' => 'DIA-TITLE-SEARCH'],
+        ]);
+        $this->createConvocatoria([
+            'titulo' => 'Otra convocatoria',
+            'numero_convocatoria' => 'CAD998/2026',
+            'detalles_especificos' => ['diagonal' => 'DIA-OTHER'],
+        ]);
+
+        foreach ([
+            'title search' => 'CAD999',
+            'number search' => 'CAD999/2026',
+            'diagonal search' => 'DIA-TITLE-SEARCH',
+        ] as $case => $term) {
+            $this->actingAs($admin)
+                ->get(route('admin.convocatorias.index', ['buscar' => $term]))
+                ->assertOk()
+                ->assertSee($titleMatch->titulo);
+        }
+    }
+
+    public function test_admin_convocatoria_filters_type_personnel_status_and_expiring_sort(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $expiring = $this->createConvocatoria([
+            'titulo' => 'Convocatoria próxima',
+            'tipo_concurso' => 'Abierta',
+            'tipo_personal' => 'No docente',
+            'estatus' => 'Activa',
+            'fecha_fin' => today()->addDays(3)->toDateString(),
+        ]);
+        $this->createConvocatoria([
+            'titulo' => 'Convocatoria cerrada',
+            'tipo_concurso' => 'Cerrada',
+            'tipo_personal' => 'Docente',
+            'estatus' => 'Cerrada',
+            'fecha_fin' => today()->addMonth()->toDateString(),
+        ]);
+
+        $this->actingAs($admin)
+            ->get(route('admin.convocatorias.index', [
+                'tipo_concurso' => 'Abierta',
+                'tipo_personal' => 'No docente',
+                'estatus' => 'Activa',
+                'orden' => 'por_vencer',
+            ]))
+            ->assertOk()
+            ->assertSee($expiring->titulo)
+            ->assertDontSee('Convocatoria cerrada');
+    }
+
     public function test_admin_can_open_published_convocatoria_detail_from_management_list(): void
     {
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
@@ -1011,8 +1109,9 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->actingAs($admin)
             ->get(route('admin.convocatorias.index'))
             ->assertOk()
-            ->assertSee('Ver convocatoria')
-            ->assertSee(route('convocatorias.show', $convocatoria), false);
+            ->assertSee('Vista previa PDF')
+            ->assertSee(route('admin.convocatorias.preview-pdf', $convocatoria), false)
+            ->assertDontSee(route('convocatorias.show', $convocatoria), false);
 
         $this->get(route('convocatorias.show', $convocatoria))
             ->assertOk()
@@ -1066,7 +1165,21 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_admin_can_create_update_and_delete_convocatorias_without_applicants(): void
     {
+        Storage::fake('onedrive_sync');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => '14 OX E3617 00.0 XXXXXX',
+            'diagonal' => 'DIA-TEST-CREATE-UPDATE',
+            'categoria' => 'Profesor Asociado',
+            'descripcion_plaza' => 'Profesor de carrera en Matemáticas',
+            'horas_plaza' => '20',
+        ]);
+        CatalogoSalario::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => '14 OX E3617 00.0 XXXXXX',
+            'sueldo_mensual' => '18000.00',
+        ]);
         $this->actingAs($admin);
 
         $this->post(route('admin.convocatorias.store'), $this->convocatoriaData())
@@ -1105,7 +1218,11 @@ class DictaminadorWorkspaceTest extends TestCase
                 'perfil_academico' => 'Doctorado en Matemáticas.',
             ],
         ])->assertRedirect(route('admin.convocatorias.index'));
-        $this->assertSame('Convocatoria actualizada', $convocatoria->refresh()->titulo);
+        $convocatoria->refresh();
+        $this->assertSame(
+            $convocatoria->numero_convocatoria.' - '.$convocatoria->detalles_especificos['clave_presupuestal'],
+            $convocatoria->titulo,
+        );
         $this->assertSame('Doctorado en Matemáticas.', $convocatoria->detalles_especificos['perfil_academico']);
         $this->assertSame(['E3617'], $convocatoria->detalles_especificos['plazas_seleccionadas']);
 
@@ -1470,6 +1587,7 @@ class DictaminadorWorkspaceTest extends TestCase
     public function test_deleted_latest_convocatoria_numbers_are_reused_in_order(): void
     {
         $this->travelTo('2026-12-01 12:00:00');
+        Storage::fake('onedrive_sync');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $convocatorias = [];
 
@@ -1637,6 +1755,19 @@ class DictaminadorWorkspaceTest extends TestCase
             ...$this->convocatoriaData()['detalles'],
             'plazas_seleccionadas' => ['E3617'],
         ];
+        CatalogoPlaza::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => $details['clave_presupuestal'],
+            'diagonal' => $details['diagonal'] ?? 'DIA-REUSE-TEST',
+            'categoria' => 'Profesor Asociado',
+            'descripcion_plaza' => $details['descripcion_plaza'] ?? 'Profesor de carrera',
+            'horas_plaza' => '20',
+        ]);
+        CatalogoSalario::query()->create([
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'clave_presupuestal' => $details['clave_presupuestal'],
+            'sueldo_mensual' => '18000.00',
+        ]);
 
         $this->createConvocatoria([
             'titulo' => 'Convocatoria inactiva',
@@ -1658,10 +1789,14 @@ class DictaminadorWorkspaceTest extends TestCase
             ->post(route('admin.convocatorias.store'), $this->convocatoriaData())
             ->assertRedirect(route('admin.convocatorias.index'));
 
-        $this->assertDatabaseHas('convocatorias', [
-            'titulo' => '14 OX E3617 00.0 XXXXXX - Profesor de carrera en Matemáticas',
-            'estatus' => 'Activa',
-        ]);
+        $createdConvocatoria = Convocatoria::query()
+            ->where('estatus', 'Activa')
+            ->latest('id')
+            ->firstOrFail();
+        $this->assertSame(
+            $createdConvocatoria->numero_convocatoria.' - '.($createdConvocatoria->detalles_especificos['clave_presupuestal'] ?? ''),
+            $createdConvocatoria->titulo,
+        );
         $this->assertDatabaseCount('convocatorias', 3);
     }
 
@@ -2388,7 +2523,7 @@ class DictaminadorWorkspaceTest extends TestCase
         Postulacion::create([
             'convocatoria_id' => $expiring->id,
             'user_id' => $applicant->id,
-            'estatus' => Postulacion::STATUS_PENDING,
+            'estatus' => Postulacion::STATUS_ADMIN_APPROVED,
         ]);
         Postulacion::create([
             'convocatoria_id' => $completed->id,
@@ -2519,8 +2654,10 @@ class DictaminadorWorkspaceTest extends TestCase
     public function test_applicant_pdf_is_private_and_reviewer_decision_notifies_the_applicant(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['tipo_usuario' => 'aspirante_docente']);
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
+        $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $convocatoria = $this->createConvocatoria();
         $documentKeys = [
             'cv_documentado',
@@ -2532,21 +2669,36 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->actingAs($applicant)
             ->post(route('postulaciones.store', $convocatoria), [
                 'informacion' => 'Experiencia docente de cinco años.',
+                'perfil' => [
+                    'nombre_completo' => 'Ana López Ruiz',
+                    'clave_presupuestal' => 'DOC-001',
+                    'diagonal' => 'DIA-001',
+                    'email' => $applicant->email,
+                    'antiguedad' => '5 años',
+                ],
                 'documentos' => $this->uploadedDocuments($documentKeys),
             ])
             ->assertRedirect();
 
         $postulacion = Postulacion::query()->with('documentos')->firstOrFail();
+        $this->actingAs($admin)
+            ->patch(route('admin.postulaciones.approve-administratively', $postulacion))
+            ->assertRedirect(route('admin.postulaciones.index'));
+        $postulacion->refresh();
         $this->assertDatabaseHas('postulaciones', [
             'id' => $postulacion->id,
-            'estatus' => Postulacion::STATUS_PENDING,
+            'estatus' => Postulacion::STATUS_ADMIN_APPROVED,
             'user_id' => $applicant->id,
         ]);
         $this->assertCount(count($documentKeys), $postulacion->documentos);
+        $version = $postulacion->versiones()->firstOrFail();
+        $this->assertSame(1, $version->numero_version);
+        $this->assertCount(count($documentKeys), $version->documentos);
 
         foreach ($postulacion->documentos as $documento) {
-            $this->assertSame('local', $documento->storage_disk);
-            Storage::disk('local')->assertExists($documento->path);
+            $this->assertSame('onedrive_sync', $documento->storage_disk);
+            Storage::disk('onedrive_sync')->assertExists($documento->path);
+            $this->assertStringContainsString('/Versiones/v001/', $documento->path);
         }
         $this->assertDatabaseHas('notifications', [
             'notifiable_id' => $reviewer->id,
@@ -2661,7 +2813,7 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $this->actingAs($applicant)
             ->get(route('dashboard'))
-            ->assertSee('Notificaciones, 1 nuevas')
+            ->assertSee('Notificaciones, 2 nuevas')
             ->assertSee('Indicaciones para el segundo filtro')
             ->assertSee('Presenta la constancia requerida para el segundo filtro.');
 
@@ -2735,6 +2887,7 @@ class DictaminadorWorkspaceTest extends TestCase
         array $documentKeys,
     ): void {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria([
             'tipo_personal' => $tipoPersonal,
@@ -2753,6 +2906,13 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $this->actingAs($applicant)
             ->post(route('postulaciones.store', $convocatoria), [
+                'perfil' => [
+                    'nombre_completo' => 'Ana López Ruiz',
+                    'clave_presupuestal' => 'ND-001',
+                    'diagonal' => 'DIA-ND-001',
+                    'email' => $applicant->email,
+                    'antiguedad' => '2 años',
+                ],
                 'documentos' => $this->uploadedDocuments($documentKeys),
                 ...($tipoConcurso === 'Cerrada'
                     ? ['procesos_solicitados' => ['promocion']]
@@ -2771,8 +2931,8 @@ class DictaminadorWorkspaceTest extends TestCase
             $documento = $postulacion->documentos->firstWhere('clave', $documentKey);
             $this->assertNotNull($documento);
             $this->assertSame($requirements[$documentKey]['label'], $documento->nombre);
-            $this->assertSame('local', $documento->storage_disk);
-            Storage::disk('local')->assertExists($documento->path);
+            $this->assertSame('onedrive_sync', $documento->storage_disk);
+            Storage::disk('onedrive_sync')->assertExists($documento->path);
         }
 
         $this->actingAs($applicant)
@@ -2788,6 +2948,7 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_applicant_can_change_requested_closed_processes_when_resubmitting_a_returned_application(): void
     {
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria([
             'tipo_concurso' => 'Cerrada',
@@ -2824,6 +2985,7 @@ class DictaminadorWorkspaceTest extends TestCase
         array $requestedProcesses,
         string $errorKey,
     ): void {
+        Storage::fake('onedrive_sync');
         Storage::fake('local');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria([
@@ -2837,6 +2999,13 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->actingAs($applicant)
             ->post(route('postulaciones.store', $convocatoria), [
                 'procesos_solicitados' => $requestedProcesses,
+                'perfil' => [
+                    'nombre_completo' => 'Ana López Ruiz',
+                    'clave_presupuestal' => 'DOC-002',
+                    'diagonal' => 'DIA-002',
+                    'email' => $applicant->email,
+                    'antiguedad' => '4 años',
+                ],
                 'documentos' => $this->uploadedDocuments($documentKeys),
             ])
             ->assertSessionHasErrors($errorKey);
@@ -2862,6 +3031,29 @@ class DictaminadorWorkspaceTest extends TestCase
         ];
     }
 
+    public function test_applicant_cannot_submit_without_identification_profile_data(): void
+    {
+        Storage::fake('local');
+        Storage::fake('onedrive_sync');
+        $applicant = User::factory()->create(['role' => User::ROLE_USER]);
+        $convocatoria = $this->createConvocatoria();
+        $documentKeys = array_keys($convocatoria->applicantDocumentRequirements());
+
+        $this->actingAs($applicant)
+            ->post(route('postulaciones.store', $convocatoria), [
+                'documentos' => $this->uploadedDocuments($documentKeys),
+            ])
+            ->assertSessionHasErrors([
+                'perfil.nombre_completo',
+                'perfil.clave_presupuestal',
+                'perfil.diagonal',
+                'perfil.email',
+                'perfil.antiguedad',
+            ]);
+
+        $this->assertDatabaseCount('postulaciones', 0);
+    }
+
     public function test_applicant_cannot_submit_without_every_required_pdf(): void
     {
         Storage::fake('local');
@@ -2878,6 +3070,13 @@ class DictaminadorWorkspaceTest extends TestCase
 
         $this->actingAs($applicant)
             ->post(route('postulaciones.store', $convocatoria), [
+                'perfil' => [
+                    'nombre_completo' => 'Ana López Ruiz',
+                    'clave_presupuestal' => 'DOC-003',
+                    'diagonal' => 'DIA-003',
+                    'email' => $applicant->email,
+                    'antiguedad' => '1 año',
+                ],
                 'documentos' => $documents,
             ])
             ->assertSessionHasErrors('documentos.identificacion_oficial');
@@ -2901,7 +3100,16 @@ class DictaminadorWorkspaceTest extends TestCase
         $documents['cv_documentado'] = UploadedFile::fake()->create('curriculum.txt', 50, 'text/plain');
 
         $this->actingAs($applicant)
-            ->post(route('postulaciones.store', $convocatoria), ['documentos' => $documents])
+            ->post(route('postulaciones.store', $convocatoria), [
+                'perfil' => [
+                    'nombre_completo' => 'Ana López Ruiz',
+                    'clave_presupuestal' => 'DOC-004',
+                    'diagonal' => 'DIA-004',
+                    'email' => $applicant->email,
+                    'antiguedad' => '6 años',
+                ],
+                'documentos' => $documents,
+            ])
             ->assertSessionHasErrors('documentos.cv_documentado');
 
         $this->assertDatabaseCount('postulaciones', 0);
@@ -2910,6 +3118,7 @@ class DictaminadorWorkspaceTest extends TestCase
 
     public function test_admin_can_delete_active_convocatoria_without_postulaciones(): void
     {
+        Storage::fake('onedrive_sync');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $convocatoria = $this->createConvocatoria(['estatus' => 'Activa']);
 
@@ -2923,9 +3132,12 @@ class DictaminadorWorkspaceTest extends TestCase
     public function test_admin_can_delete_convocatoria_with_postulantes_and_documents(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $applicant = User::factory()->create();
         $convocatoria = $this->createConvocatoria(['estatus' => 'Cerrada']);
+        $persistedPdfPath = 'convocatorias/'.$convocatoria->id.'/convocatoria.pdf';
+        Storage::disk('onedrive_sync')->put($persistedPdfPath, "%PDF-1.4\nConvocatoria\n%%EOF");
         $postulacion = Postulacion::create([
             'convocatoria_id' => $convocatoria->id,
             'user_id' => $applicant->id,
@@ -2975,6 +3187,7 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertDatabaseMissing('convocatorias', ['id' => $convocatoria->id]);
         $this->assertDatabaseMissing('postulaciones', ['id' => $postulacion->id]);
         $this->assertDatabaseMissing('postulaciones', ['id' => $secondPostulacion->id]);
+        Storage::disk('onedrive_sync')->assertMissing($persistedPdfPath);
         Storage::disk('local')->assertMissing($document->path);
         Storage::disk('local')->assertMissing($sharedResultPath);
         Storage::disk('local')->assertMissing($appealDocumentPath);
@@ -3019,6 +3232,7 @@ class DictaminadorWorkspaceTest extends TestCase
     public function test_reviewer_can_approve_up_to_available_positions_and_applicant_can_download_the_dictamen_pdf(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create([
             'role' => User::ROLE_USER,
@@ -3050,6 +3264,9 @@ class DictaminadorWorkspaceTest extends TestCase
             'user_id' => $thirdApplicant->id,
             'estatus' => Postulacion::STATUS_APPROVED,
         ]);
+        $this->travelTo(
+            $convocatoria->fecha_fin->copy()->addWeekdays(15)->setTime(12, 0),
+        );
 
         $this->actingAs($reviewer)
             ->get(route('dictaminador.segundo-filtro.postulacion', $approvedPostulacion))
@@ -3105,7 +3322,11 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertSame(Postulacion::FINAL_STATUS_APPROVED, $approvedPostulacion->resultado_final);
         $this->assertSame('promocion', $approvedPostulacion->informacion['proceso_ejercido']);
         $this->assertSame($reviewer->id, $approvedPostulacion->resultado_revisado_por);
-        Storage::disk('local')->assertExists($approvedPostulacion->documento_resultado_path);
+        $this->assertSame(
+            Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
+            $approvedPostulacion->documento_resultado_storage_disk,
+        );
+        Storage::disk('onedrive_sync')->assertExists($approvedPostulacion->documento_resultado_path);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'postulacion.final_result_recorded',
             'actor_id' => $reviewer->id,
@@ -3177,6 +3398,7 @@ class DictaminadorWorkspaceTest extends TestCase
     public function test_reviewer_decides_each_final_filter_application_with_its_own_pdf(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicants = User::factory()->count(2)->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria(['estatus' => 'Cerrada']);
@@ -3201,11 +3423,11 @@ class DictaminadorWorkspaceTest extends TestCase
 
             $postulacion->refresh();
             $this->assertSame(Postulacion::FINAL_STATUS_NOT_APPROVED, $postulacion->resultado_final);
-            $this->assertSame('local', $postulacion->documento_resultado_storage_disk);
-            Storage::disk('local')->assertExists($postulacion->documento_resultado_path);
+            $this->assertSame('onedrive_sync', $postulacion->documento_resultado_storage_disk);
+            Storage::disk('onedrive_sync')->assertExists($postulacion->documento_resultado_path);
             $this->assertStringContainsString(
                 $pdfContent,
-                Storage::disk('local')->get($postulacion->documento_resultado_path),
+                Storage::disk('onedrive_sync')->get($postulacion->documento_resultado_path),
             );
         }
 
@@ -3234,6 +3456,7 @@ class DictaminadorWorkspaceTest extends TestCase
     public function test_reviewer_records_a_signed_definitive_result_after_the_appeal_period_expires(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $this->travelTo('2026-12-11 12:00:00');
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
@@ -3262,7 +3485,7 @@ class DictaminadorWorkspaceTest extends TestCase
             ])
             ->assertSessionHasErrors('postulacion');
         $this->assertSame([], array_values(array_diff(
-            Storage::disk('local')->allFiles('dictamenes'),
+            Storage::disk('onedrive_sync')->allFiles('dictamenes'),
             [$preliminaryPath],
         )));
 
@@ -3291,7 +3514,11 @@ class DictaminadorWorkspaceTest extends TestCase
         $this->assertSame($reviewer->id, $postulacion->resultado_definitivo_revisado_por);
         $this->assertNotNull($postulacion->resultado_definitivo_en);
         Storage::disk('local')->assertExists($preliminaryPath);
-        Storage::disk('local')->assertExists($postulacion->documento_resultado_definitivo_path);
+        $this->assertSame(
+            Postulacion::DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC,
+            $postulacion->documento_resultado_definitivo_storage_disk,
+        );
+        Storage::disk('onedrive_sync')->assertExists($postulacion->documento_resultado_definitivo_path);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'postulacion.definitive_result_recorded',
             'actor_id' => $reviewer->id,

@@ -35,6 +35,7 @@
                     $esHoy = $dia->isToday();
                     $esMesActual = $dia->format('Y-m') === $mesActual->format('Y-m');
                     $eventosDelDia = $eventosPorDia->get($fechaDia, collect());
+                    $esDiaInhabil = $eventosDelDia->contains('es_no_laborable', true);
                 @endphp
                 <button type="button"
                     data-calendar-date="{{ $fechaDia }}"
@@ -48,7 +49,7 @@
                         {{ $dia->day }}
                     </span>
                     @if ($eventosDelDia->isNotEmpty())
-                        <span class="size-1.5 rounded-full bg-rose-800" aria-hidden="true"></span>
+                        <span class="size-1.5 rounded-full {{ $esDiaInhabil ? 'bg-amber-600' : 'bg-rose-800' }}" aria-hidden="true"></span>
                         <span class="sr-only">{{ $eventosDelDia->count() }} evento(s)</span>
                     @endif
                 </button>
@@ -64,13 +65,17 @@
                 <span class="size-2 rounded-full bg-rose-800"></span>
                 Hay eventos
             </span>
+            <span class="inline-flex items-center gap-2">
+                <span class="size-2 rounded-full bg-amber-600"></span>
+                Día inhábil
+            </span>
         </div>
     </section>
 
     <section aria-labelledby="eventos-heading" class="space-y-4">
         <div>
             <h2 id="eventos-heading" class="text-lg font-semibold text-gray-900">Próximas fechas</h2>
-            <p class="mt-1 text-sm text-gray-500">Los eventos anteriores a hoy ya no aparecen en esta lista.</p>
+            <p class="mt-1 text-sm text-gray-500">Marca los festivos y cierres institucionales como inhábiles para excluirlos de los plazos. Sábados y domingos se excluyen automáticamente.</p>
         </div>
 
         @if ($puedeAdministrarEventos)
@@ -89,6 +94,14 @@
                     <input name="fecha" type="date" min="{{ $hoy->toDateString() }}" required
                         value="{{ old('fecha', $hoy->toDateString()) }}"
                         class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-700/20">
+                </label>
+                <label class="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                    <input name="es_no_laborable" type="checkbox" value="1" @checked(old('es_no_laborable'))
+                        class="mt-0.5 size-4 rounded border-amber-400 text-rose-800 focus:ring-rose-700">
+                    <span>
+                        <span class="block font-semibold">Día inhábil para los plazos</span>
+                        <span class="mt-0.5 block text-xs">No contará como día hábil y moverá los cierres que coincidan con esta fecha.</span>
+                    </span>
                 </label>
                 <label class="block text-sm font-medium text-gray-700">
                     Información adicional
@@ -118,8 +131,8 @@
                                 <p class="mt-1 whitespace-pre-line text-sm text-gray-600">{{ $evento->descripcion }}</p>
                             @endif
                         </div>
-                        <span class="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold {{ $esHoy ? 'bg-amber-100 text-amber-800' : 'bg-gray-200 text-gray-700' }}">
-                            {{ $esHoy ? 'Hoy' : 'Próximo' }}
+                        <span class="shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold {{ $evento->es_no_laborable ? 'bg-amber-100 text-amber-800' : ($esHoy ? 'bg-amber-100 text-amber-800' : 'bg-gray-200 text-gray-700') }}">
+                            {{ $evento->es_no_laborable ? 'Día inhábil' : ($esHoy ? 'Hoy' : 'Próximo') }}
                         </span>
                     </div>
 
@@ -141,6 +154,14 @@
                                     <input name="fecha" type="date" min="{{ $hoy->toDateString() }}" required
                                         value="{{ $evento->fecha->toDateString() }}"
                                         class="mt-1 block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 shadow-sm focus:border-rose-700 focus:outline-none focus:ring-2 focus:ring-rose-700/20">
+                                </label>
+                                <label class="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                                    <input name="es_no_laborable" type="checkbox" value="1" @checked($evento->es_no_laborable)
+                                        class="mt-0.5 size-4 rounded border-amber-400 text-rose-800 focus:ring-rose-700">
+                                    <span>
+                                        <span class="block font-semibold">Día inhábil para los plazos</span>
+                                        <span class="mt-0.5 block text-xs">Se excluirá del cálculo de días hábiles y moverá los cierres que coincidan con esta fecha.</span>
+                                    </span>
                                 </label>
                                 <label class="block text-sm font-medium text-gray-700">
                                     Información adicional
@@ -198,6 +219,9 @@
         <template data-calendar-events-for="{{ $fecha }}">
             @foreach ($eventosDelDia as $evento)
                 <article class="rounded-xl border border-gray-200 bg-gray-50 p-3">
+                    @if ($evento->es_no_laborable)
+                        <span class="inline-flex rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800">Día inhábil</span>
+                    @endif
                     <time datetime="{{ $evento->fecha->toDateString() }}"
                         class="text-xs font-semibold uppercase tracking-wide text-gray-500">
                         {{ $evento->fecha->copy()->locale('es')->translatedFormat('d \d\e F, Y') }}

@@ -29,7 +29,16 @@
             <h1 class="mt-3 text-2xl font-bold text-gray-900">{{ $postulacion->convocatoria->titulo }}</h1>
             <p class="mt-3 text-sm text-gray-600">Enviada el {{ $postulacion->created_at->format('d/m/Y H:i') }}</p>
             <p class="mt-4 inline-flex rounded-full bg-gray-100 px-3 py-1.5 text-sm font-semibold text-gray-800">
-                Estatus: {{ $postulacion->estatus === \App\Models\Postulacion::STATUS_RETURNED ? 'Devuelta para edición' : ucfirst($postulacion->estatus) }}
+                Estatus:
+                {{ match ($postulacion->estatus) {
+                    \App\Models\Postulacion::STATUS_PENDING => 'Pendiente de validación administrativa',
+                    \App\Models\Postulacion::STATUS_RETURNED => 'Devuelta para edición',
+                    \App\Models\Postulacion::STATUS_ADMIN_APPROVED => 'Validada por Administración',
+                    \App\Models\Postulacion::STATUS_ADMIN_REJECTED => 'Rechazada por Administración',
+                    \App\Models\Postulacion::STATUS_APPROVED => 'Aprobada',
+                    \App\Models\Postulacion::STATUS_REJECTED => 'Rechazada',
+                    default => ucfirst($postulacion->estatus),
+                } }}
             </p>
             @if ($postulacion->estatus === \App\Models\Postulacion::STATUS_PENDING)
                 @if ($postulacion->devolucion_solicitada_en)
@@ -270,8 +279,11 @@
                     </div>
                 @endif
                 <dl class="mt-3 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
-                    <div><dt class="text-xs font-semibold text-gray-500">Nombre</dt><dd class="mt-1 text-gray-900">{{ trim(collect([$perfil['nombre'] ?? null, $perfil['apellido_paterno'] ?? null, $perfil['apellido_materno'] ?? null])->filter()->implode(' ')) ?: $postulacion->user->name }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Nombre completo</dt><dd class="mt-1 text-gray-900">{{ $perfil['nombre_completo'] ?? trim(collect([$perfil['nombre'] ?? null, $perfil['apellido_paterno'] ?? null, $perfil['apellido_materno'] ?? null])->filter()->implode(' ')) ?: $postulacion->user->name }}</dd></div>
                     <div><dt class="text-xs font-semibold text-gray-500">Correo</dt><dd class="mt-1 text-gray-900">{{ $perfil['email'] ?? $postulacion->user->email }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Clave presupuestal</dt><dd class="mt-1 text-gray-900">{{ $perfil['clave_presupuestal'] ?? $postulacion->user->clave_presupuestal ?? $postulacion->user->plaza_jornada ?? 'No proporcionada' }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Diagonal</dt><dd class="mt-1 text-gray-900">{{ $perfil['diagonal'] ?? $postulacion->user->diagonal ?? 'No proporcionada' }}</dd></div>
+                    <div><dt class="text-xs font-semibold text-gray-500">Antigüedad</dt><dd class="mt-1 text-gray-900">{{ $perfil['antiguedad'] ?? 'No proporcionada' }}</dd></div>
                     <div><dt class="text-xs font-semibold text-gray-500">CURP</dt><dd class="mt-1 text-gray-900">{{ $perfil['curp'] ?? 'No proporcionada' }}</dd></div>
                     <div><dt class="text-xs font-semibold text-gray-500">RFC</dt><dd class="mt-1 text-gray-900">{{ $perfil['rfc'] ?? 'No proporcionado' }}</dd></div>
                     <div><dt class="text-xs font-semibold text-gray-500">Tipo de perfil</dt><dd class="mt-1 text-gray-900">{{ $perfil['tipo_usuario'] ?? 'No especificado' }}</dd></div>

@@ -45,10 +45,12 @@ class ProfileController extends Controller
         }
 
         $previousPath = $user->profile_photo_path;
+        $previousDisk = Storage::disk($user->profile_photo_storage_disk ?: 'local');
 
         try {
             DB::transaction(function () use ($user, $newPath): void {
                 $user->profile_photo_path = $newPath;
+                $user->profile_photo_storage_disk = 'local';
                 $user->save();
             });
         } catch (Throwable $exception) {
@@ -57,7 +59,7 @@ class ProfileController extends Controller
             throw $exception;
         }
 
-        if ($previousPath && $disk->exists($previousPath) && ! $disk->delete($previousPath)) {
+        if ($previousPath && $previousDisk->exists($previousPath) && ! $previousDisk->delete($previousPath)) {
             throw new RuntimeException('La foto se actualizó, pero no se pudo eliminar la imagen anterior.');
         }
 
@@ -72,6 +74,7 @@ class ProfileController extends Controller
     {
         $user = $request->user();
         $previousPath = $user->profile_photo_path;
+        $previousDisk = Storage::disk($user->profile_photo_storage_disk ?: 'local');
 
         if (! $previousPath) {
             return redirect()->route('profile.show')->with('status', 'Tu cuenta no tiene una foto de perfil.');
@@ -79,12 +82,11 @@ class ProfileController extends Controller
 
         DB::transaction(function () use ($user): void {
             $user->profile_photo_path = null;
+            $user->profile_photo_storage_disk = 'local';
             $user->save();
         });
 
-        $disk = Storage::disk('local');
-
-        if ($disk->exists($previousPath) && ! $disk->delete($previousPath)) {
+        if ($previousDisk->exists($previousPath) && ! $previousDisk->delete($previousPath)) {
             throw new RuntimeException('La foto se quitó de tu perfil, pero no se pudo eliminar el archivo.');
         }
 
@@ -93,10 +95,30 @@ class ProfileController extends Controller
 
     public function photo(Request $request): BinaryFileResponse
     {
-        $path = $request->user()->profile_photo_path;
-        $disk = Storage::disk('local');
+        $user = $request->user();
+        $path = $user->profile_photo_path;
+        $diskName = $user->profile_photo_storage_disk ?: 'local';
+        $disk = Storage::disk($diskName);
 
         abort_unless($path && $disk->exists($path), 404);
+
+        if ($diskName === 'onedrive_sync') {
+            $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION) ?: 'jpg');
+            $localPath = 'profile-photos/'.$user->id.'/migrated-'
+                .hash('sha256', $path).'.'.$extension;
+            $contents = $disk->get($path);
+            $localDisk = Storage::disk('local');
+
+            if ($contents !== false && $localDisk->put($localPath, $contents)) {
+                $user->forceFill([
+                    'profile_photo_path' => $localPath,
+                    'profile_photo_storage_disk' => 'local',
+                ])->save();
+
+                $path = $localPath;
+                $disk = $localDisk;
+            }
+        }
 
         return response()->file($disk->path($path), [
             'Content-Type' => $disk->mimeType($path) ?: 'application/octet-stream',

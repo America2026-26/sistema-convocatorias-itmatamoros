@@ -24,6 +24,12 @@
             <form action="{{ route('login.store') }}" method="POST" class="space-y-5">
                 @csrf
 
+                @if (session('status'))
+                    <p role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
+                        {{ session('status') }}
+                    </p>
+                @endif
+
                 <div>
                     <label for="email" class="block text-xs font-semibold text-gray-700 uppercase mb-1">Correo electrónico o diagonal</label>
                     <input id="email" type="text" name="email" value="{{ old('email') }}" required autocomplete="username"

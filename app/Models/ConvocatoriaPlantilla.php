@@ -28,6 +28,7 @@ class ConvocatoriaPlantilla extends Model
         'origen',
         'archivo_nombre',
         'archivo_path',
+        'storage_disk',
         'es_actual',
         'publicado_por',
     ];

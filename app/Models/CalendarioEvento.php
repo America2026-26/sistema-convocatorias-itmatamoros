@@ -11,6 +11,7 @@ use Illuminate\Support\Carbon;
  * @property int $id
  * @property string $titulo
  * @property Carbon $fecha
+ * @property bool $es_no_laborable
  * @property string|null $descripcion
  */
 class CalendarioEvento extends Model
@@ -21,6 +22,7 @@ class CalendarioEvento extends Model
     protected $fillable = [
         'titulo',
         'fecha',
+        'es_no_laborable',
         'descripcion',
     ];
 
@@ -28,6 +30,7 @@ class CalendarioEvento extends Model
     {
         return [
             'fecha' => 'date',
+            'es_no_laborable' => 'boolean',
         ];
     }
 }

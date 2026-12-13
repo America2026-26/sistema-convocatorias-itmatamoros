@@ -159,9 +159,25 @@
                                 <label for="documento-{{ $loop->index }}" class="mb-1.5 block text-sm font-semibold text-gray-800">
                                     Archivo DOCX
                                 </label>
-                                <input id="documento-{{ $loop->index }}" name="documento" type="file"
-                                    accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required
-                                    class="block w-full rounded-lg border border-gray-300 bg-white text-sm text-gray-700 file:mr-4 file:border-0 file:bg-gray-100 file:px-4 file:py-2.5 file:font-semibold file:text-gray-800">
+                                <div data-office-upload-card>
+                                    <input id="documento-{{ $loop->index }}" name="documento" type="file"
+                                        accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required
+                                        data-office-file-input class="sr-only">
+                                    <label for="documento-{{ $loop->index }}"
+                                        class="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-rose-300 bg-white px-4 py-3 text-sm font-semibold text-rose-900 transition hover:border-rose-400 hover:bg-rose-50">
+                                        <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true">
+                                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 16V4m0 0L8 8m4-4 4 4M5 20h14"/>
+                                        </svg>
+                                        Seleccionar plantilla DOCX
+                                    </label>
+                                    <div data-office-selected class="mt-2 hidden items-center justify-between gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+                                        <span class="flex min-w-0 items-center gap-2">
+                                            <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">✓</span>
+                                            <span class="truncate" data-office-file-name></span>
+                                        </span>
+                                        <button type="button" data-office-remove class="shrink-0 text-xs font-bold text-red-700">Eliminar</button>
+                                    </div>
+                                </div>
                                 <p class="mt-1 text-xs text-gray-500">Solo documentos DOCX, máximo 20 MB.</p>
                                 @if ($errors->has('documento') && old('tipo_concurso') === $tipo)
                                     <p class="mt-1 text-sm text-red-700">{{ $errors->first('documento') }}</p>
@@ -237,6 +253,10 @@
                                     <td class="whitespace-nowrap px-5 py-4 text-right">
                                         <div class="flex justify-end gap-2">
                                             @if ($plantilla->isUploadedDocx())
+                                                <a href="{{ route('admin.convocatoria-plantillas.open-word', $plantilla) }}" target="_blank"
+                                                    class="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100">
+                                                    Abrir / Word
+                                                </a>
                                                 <a href="{{ route('admin.convocatoria-plantillas.docx', $plantilla) }}"
                                                     class="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 transition hover:bg-gray-50">
                                                     DOCX

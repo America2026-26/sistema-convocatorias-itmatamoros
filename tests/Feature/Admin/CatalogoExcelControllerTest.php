@@ -23,12 +23,13 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_index_shows_an_independent_import_form_and_pending_pdf_guide(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
 
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
             ->get(route('admin.catalogos-excel.index'));
 
         $response->assertOk()
-            ->assertSee('Subir o actualizar catálogos')
+            ->assertSee('Información complementaria')
             ->assertSee('Información Personal Docente')
             ->assertSee('Plazas y su sueldo')
             ->assertSee('Información Personal No Docente')
@@ -37,6 +38,11 @@ class CatalogoExcelControllerTest extends TestCase
             ->assertSee('name="archivo_salarios"', false)
             ->assertSee('name="archivo_plazas_no_docentes"', false)
             ->assertSee('name="archivo_salarios_no_docentes"', false)
+            ->assertSee('data-catalog-card', false)
+            ->assertSee('Sin Excel para mostrar')
+            ->assertDontSee('fixed inset-0 z-[75]', false)
+            ->assertSee('data-office-upload-card', false)
+            ->assertSee('Seleccionar archivo Excel')
             ->assertSee('Historial de archivos importados')
             ->assertSee('download="informacion_personal_docente.xlsx"', false)
             ->assertSee('download="informacion_personal_no_docente.xlsx"', false)
@@ -44,38 +50,10 @@ class CatalogoExcelControllerTest extends TestCase
             ->assertSee('download="plazas_sueldos_no_docentes_mensuales.xlsx"', false)
             ->assertSee('<details data-catalog-history', false)
             ->assertDontSee('<details data-catalog-history open', false)
-            ->assertSee('Guía PDF pendiente de carga')
             ->assertDontSee('data-catalog-dialog')
-            ->assertSee('Ver orden de columnas del Excel docente')
-            ->assertSee('mismos 24 encabezados y el mismo orden')
-            ->assertSee('Al crear la convocatoria puedes aplicar ninguna, una o las dos opciones.')
-            ->assertSeeInOrder([
-                'ID',
-                'UR',
-                'CLAVE PRESUPUESTAL',
-                'DIAGONALES',
-                'DESCRIPCION DE LA PLAZA',
-                'CATEGORIA',
-                'HORAS DE LA PLAZA',
-                'ADSCRIPCION',
-                'DEPARTAMENTO DE ADSCRIPCION',
-                'AREA DE CONOCIMIENTO',
-                'DISCIPLINA DEL AREA DE CONOCIMIENTO',
-                'ASIGNATURAS',
-                'DIAS DE TRABAJO',
-                'HORARIO DE LABORES',
-                'PERIODO DE CONTRATACION',
-                'PERFIL ACADEMICO REQUERIDO',
-                'REQUISITOS REGLAMENTARIOS APLICABLES',
-                'GENERALES',
-                'AlternativaI',
-                'alternativaII',
-                'TipoAlternativa',
-                'NOMBRE',
-                'RFC',
-                'CURP',
-            ]);
+            ->assertSee('Descargar plantilla');
 
+        $this->assertSame(4, substr_count((string) $response->getContent(), 'data-catalog-card'));
         $this->assertSame(4, substr_count((string) $response->getContent(), 'data-async-page-update'));
     }
 
@@ -156,6 +134,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_catalog_history_is_collapsible_and_paginates_five_versions(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         foreach (range(1, 6) as $version) {
@@ -187,6 +166,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_administrator_imports_both_shared_catalogs_and_saves_their_rows(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $response = $this->actingAs($administrator)
@@ -230,11 +210,85 @@ class CatalogoExcelControllerTest extends TestCase
         ]);
         $this->assertDatabaseCount('catalogo_excels', 2);
         $this->assertDatabaseCount('audit_logs', 2);
+
+        $catalog = CatalogoExcel::query()
+            ->where('tipo', CatalogoExcel::TYPE_POSITIONS)
+            ->firstOrFail();
+        $this->assertSame('onedrive_sync', $catalog->storage_disk);
+        Storage::disk('onedrive_sync')->assertExists($catalog->ruta_archivo);
+        $this->actingAs($administrator)
+            ->get(route('admin.catalogos-excel.download', $catalog))
+            ->assertOk()
+            ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    }
+
+    public function test_admin_and_human_resources_can_preview_a_catalog_excel(): void
+    {
+        Storage::fake('onedrive_sync');
+        $catalog = $this->createStoredWorkbookCatalog(
+            CatalogoExcel::TYPE_SALARIES,
+            'salarios-preview.xlsx',
+        );
+
+        foreach ([User::ROLE_ADMIN, User::ROLE_HR] as $role) {
+            $this->actingAs(User::factory()->create(['role' => $role]))
+                ->getJson(route('admin.catalogos-excel.preview', $catalog))
+                ->assertOk()
+                ->assertJsonPath('archivo.nombre', 'salarios-preview.xlsx')
+                ->assertJsonStructure(['hoja', 'filas', 'archivo', 'limitado']);
+        }
+
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_REVIEWER]))
+            ->getJson(route('admin.catalogos-excel.preview', $catalog))
+            ->assertForbidden();
+        $this->actingAs(User::factory()->create(['role' => User::ROLE_USER]))
+            ->getJson(route('admin.catalogos-excel.preview', $catalog))
+            ->assertForbidden();
+    }
+
+    public function test_admin_can_edit_a_catalog_excel_as_a_new_current_version(): void
+    {
+        Storage::fake('onedrive_sync');
+        $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
+        $catalog = $this->createStoredWorkbookCatalog(
+            CatalogoExcel::TYPE_SALARIES,
+            'salarios-original.xlsx',
+        );
+
+        $this->actingAs($administrator)
+            ->postJson(route('admin.catalogos-excel.update', $catalog), [
+                'celdas' => [[
+                    'fila' => 2,
+                    'columna' => 4,
+                    'valor' => '30000.00',
+                ]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('status', 'El Excel fue editado y guardado como una nueva versión vigente.');
+
+        $this->assertDatabaseHas('catalogo_excels', [
+            'id' => $catalog->id,
+            'es_actual' => false,
+        ]);
+        $this->assertDatabaseHas('catalogo_salarios', [
+            'tipo_personal' => CatalogoPlaza::PERSONNEL_TEACHING,
+            'sueldo_mensual' => '30000.00',
+        ]);
+        $this->assertDatabaseHas('catalogo_excels', [
+            'tipo' => CatalogoExcel::TYPE_SALARIES,
+            'es_actual' => true,
+        ]);
+        $this->assertDatabaseCount('catalogo_excels', 2);
+        $this->assertDatabaseHas('audit_logs', [
+            'event' => 'catalogo.excel_edited',
+            'actor_id' => $administrator->id,
+        ]);
     }
 
     public function test_human_resources_can_replace_a_catalog_without_deleting_its_history(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $previousVersion = $this->createStoredCatalog(CatalogoExcel::TYPE_POSITIONS, 'plazas-anteriores.xlsx');
         CatalogoPlaza::query()->create([
             'clave_presupuestal' => 'OLD-001',
@@ -272,6 +326,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_imports_non_teaching_details_and_salaries_without_replacing_teaching_rows(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $this->actingAs($administrator)
@@ -320,6 +375,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_non_teaching_import_accepts_zero_one_or_two_alternatives_in_the_shared_format(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->nonTeachingPlazaRows('ND-NONE');
         $columns = array_flip($rows[0]);
         $rows[1][$columns['TipoAlternativa']] = '0';
@@ -378,6 +434,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_allows_vacant_positions_without_personal_identity(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $teachingRows = $this->plazaRows('DOC-VACANT-001');
         $teachingColumns = array_flip($teachingRows[0]);
         foreach (['NOMBRE', 'RFC', 'CURP'] as $column) {
@@ -414,6 +471,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_rejects_partially_filled_personal_identity(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['RFC']] = '';
@@ -432,6 +490,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_rejects_teaching_rows_with_an_invalid_alternative_type(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['TipoAlternativa']] = '3';
@@ -450,6 +509,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_accepts_both_teaching_alternatives_when_type_is_one_comma_two(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['AlternativaI']] = 'Presentar un programa de estudios';
@@ -473,6 +533,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_accepts_only_alternative_two_when_type_is_two(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['AlternativaI']] = '';
@@ -495,6 +556,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_rejects_alternative_columns_that_do_not_match_the_type(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['alternativaII']] = 'No debe estar llena para el tipo 1';
@@ -513,6 +575,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_rejects_double_alternative_type_when_one_text_is_missing(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['alternativaII']] = '';
@@ -534,6 +597,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_teaching_import_requires_ur_header(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
         $rows = $this->plazaRows();
@@ -555,6 +619,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_imported_assignments_beyond_three_are_kept_without_breaking_convocatoria_limits(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['ASIGNATURAS']] = 'Álgebra, Cálculo, Física, Química';
@@ -575,6 +640,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_comma_separated_assignments_in_one_cell_fill_three_catalog_fields(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $rows[1][$columns['ASIGNATURAS']] = 'Álgebra, Cálculo, Física';
@@ -592,6 +658,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_rejects_repeated_diagonals_within_a_personnel_catalog(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows('PR-001');
         $columns = array_flip($rows[0]);
         $secondRow = $this->plazaRows('PR-002')[1];
@@ -613,6 +680,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_requires_personal_identity_columns_for_teaching_rows(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $identityStart = $columns['NOMBRE'];
@@ -633,6 +701,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_invalid_salary_file_does_not_replace_any_catalog_data(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         CatalogoPlaza::query()->create([
             'clave_presupuestal' => 'OLD-001',
             'descripcion_plaza' => 'Plaza anterior',
@@ -667,6 +736,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_excel_missing_required_headers_is_rejected_before_import(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $invalidRows = [
             ['CATEGORIA', 'CLAVE PRESUPUESTAL'],
             ['Profesor Asociado', 'PR-001'],
@@ -687,6 +757,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_repeated_budget_keys_are_allowed_when_diagonals_are_unique(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $teachingRows = $this->plazaRows('SHARED-001');
         $teachingColumns = array_flip($teachingRows[0]);
         $secondTeachingRow = $teachingRows[1];
@@ -730,6 +801,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_repeated_budget_keys_are_allowed_in_teaching_and_non_teaching_salary_catalogs(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $teachingSalaryRows = [
             ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
             ['1', 'DIA-DOC-SHARED-001-01', 'SHARED-SALARY-001', '24500.50'],
@@ -770,6 +842,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_salary_import_rejects_repeated_diagonals_even_when_budget_keys_differ(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = [
             ['ID', 'DIAGONAL', 'CLAVE PRESUPUESTAL', 'SUELDO MENSUAL'],
             ['1', 'DIA-DUPLICATED', 'SALARY-KEY-001', '24500.00'],
@@ -790,6 +863,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_non_teaching_salary_lookup_uses_diagonal_for_duplicate_budget_keys(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $plazaRows = $this->nonTeachingPlazaRows('ND-SHARED-001');
         $plazaColumns = array_flip($plazaRows[0]);
         $secondPlaza = $plazaRows[1];
@@ -840,6 +914,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_rejects_a_diagonal_reused_between_personnel_catalogs(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $teachingRows = $this->plazaRows('DOC-001');
         $teachingColumns = array_flip($teachingRows[0]);
         $nonTeachingRows = $this->nonTeachingPlazaRows('ND-001');
@@ -861,6 +936,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_rejects_a_diagonal_already_present_in_the_other_catalog(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         CatalogoPlaza::query()->create([
             'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
             'clave_presupuestal' => 'ND-001',
@@ -885,6 +961,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_administrator_can_download_a_private_historical_catalog_file(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $catalog = $this->createStoredCatalog(CatalogoExcel::TYPE_SALARIES, 'salarios.xlsx');
 
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
@@ -901,6 +978,7 @@ class CatalogoExcelControllerTest extends TestCase
     {
         $this->travelTo('2026-11-29 12:00:00');
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $catalog = $this->createStoredWorkbookCatalog(CatalogoExcel::TYPE_POSITIONS, 'plazas.xlsx');
         $administrator = User::factory()->create(['role' => User::ROLE_ADMIN]);
 
@@ -921,6 +999,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_import_guide_downloads_as_a_private_pdf_when_available(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         Storage::disk('local')->put('guias/catalogos-excel.pdf', "%PDF-1.4\nGuía de importación");
 
         $response = $this->actingAs(User::factory()->create(['role' => User::ROLE_ADMIN]))
@@ -1226,6 +1305,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_deleting_a_current_excel_removes_only_its_live_catalog_rows_and_file(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $currentFile = $this->createStoredCatalog(CatalogoExcel::TYPE_NON_TEACHING_POSITIONS, 'plazas-nd.xlsx');
         CatalogoPlaza::query()->create([
             'tipo_personal' => CatalogoPlaza::PERSONNEL_NON_TEACHING,
@@ -1257,6 +1337,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_deleting_a_historical_excel_does_not_change_the_current_catalog(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $historicalFile = $this->createStoredCatalog(CatalogoExcel::TYPE_POSITIONS, 'plazas-antiguas.xlsx');
         $historicalFile->forceFill(['es_actual' => false])->save();
         CatalogoPlaza::query()->create([
@@ -1404,6 +1485,7 @@ class CatalogoExcelControllerTest extends TestCase
     public function test_periodo_contratacion_is_optional_for_existing_plaza_workbooks(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $rows = $this->plazaRows();
         $columns = array_flip($rows[0]);
         $periodColumn = $columns['PERIODO DE CONTRATACION'];
@@ -1642,7 +1724,7 @@ class CatalogoExcelControllerTest extends TestCase
                 ? $this->nonTeachingSalaryRows()
                 : $this->salaryRows());
         $file = $this->excelFile($filename, $rows);
-        $path = $file->storeAs('catalogos-excel/'.$type, $filename, 'local');
+        $path = $file->storeAs('catalogos-excel/'.$type, $filename, 'onedrive_sync');
 
         if (! is_string($path) || $path === '') {
             throw new \RuntimeException('No fue posible guardar el Excel histórico de prueba.');
@@ -1653,6 +1735,7 @@ class CatalogoExcelControllerTest extends TestCase
             'publicado_por' => User::factory()->create(['role' => User::ROLE_ADMIN])->id,
             'nombre_archivo' => $filename,
             'ruta_archivo' => $path,
+            'storage_disk' => 'onedrive_sync',
             'registros_importados' => 1,
             'es_actual' => true,
         ]);

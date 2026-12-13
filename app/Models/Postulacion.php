@@ -20,6 +20,10 @@ class Postulacion extends Model
 
     public const STATUS_RETURNED = 'devuelta';
 
+    public const STATUS_ADMIN_APPROVED = 'validada_administrativamente';
+
+    public const STATUS_ADMIN_REJECTED = 'rechazada_administrativamente';
+
     public const FINAL_STATUS_APPROVED = 'aprobada';
 
     public const FINAL_STATUS_NOT_APPROVED = 'no_aprobada';
@@ -30,11 +34,15 @@ class Postulacion extends Model
 
     public const DOCUMENT_STORAGE_DISK_ONEDRIVE = 'onedrive';
 
+    public const DOCUMENT_STORAGE_DISK_ONEDRIVE_SYNC = 'onedrive_sync';
+
     public const STATUSES = [
         self::STATUS_PENDING,
         self::STATUS_APPROVED,
         self::STATUS_REJECTED,
         self::STATUS_RETURNED,
+        self::STATUS_ADMIN_APPROVED,
+        self::STATUS_ADMIN_REJECTED,
     ];
 
     protected $fillable = [
@@ -98,6 +106,11 @@ class Postulacion extends Model
     public function documentos(): HasMany
     {
         return $this->hasMany(PostulacionDocumento::class);
+    }
+
+    public function versiones(): HasMany
+    {
+        return $this->hasMany(PostulacionVersion::class)->orderBy('numero_version');
     }
 
     public function inconformidad(): HasOne

@@ -6,13 +6,14 @@ use App\Models\Convocatoria;
 use App\Models\Inconformidad;
 use App\Models\Postulacion;
 use App\Models\User;
+use App\Services\ConvocatoriaScheduleService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 
 class DashboardController extends Controller
 {
-    public function show(): View
+    public function show(ConvocatoriaScheduleService $scheduleService): View
     {
         $user = request()->user();
 
@@ -25,6 +26,14 @@ class DashboardController extends Controller
                     ->where('estatus', Inconformidad::STATUS_PENDING)
                     ->count(),
                 'isHumanResources' => $user->isHumanResources(),
+                'scheduleReminders' => $this->scheduleReminders(
+                    $scheduleService,
+                    Convocatoria::query()
+                        ->where('estatus', '!=', 'Borrador')
+                        ->orderBy('fecha_fin')
+                        ->limit(10)
+                        ->get(),
+                ),
             ]);
         }
 
@@ -44,7 +53,7 @@ class DashboardController extends Controller
                     ->distinct()
                     ->count('user_id'),
                 'primerFiltroPendientesCount' => Postulacion::query()
-                    ->where('estatus', Postulacion::STATUS_PENDING)
+                    ->where('estatus', Postulacion::STATUS_ADMIN_APPROVED)
                     ->whereHas('convocatoria', fn (Builder $query) => $query
                         ->visibleToReviewer()
                         ->where(fn (Builder $query) => $query
@@ -81,6 +90,14 @@ class DashboardController extends Controller
                     ->limit(5)
                     ->get(),
                 'reviewerEvaluationHistory' => $this->reviewerEvaluationHistory($user->id),
+                'scheduleReminders' => $this->scheduleReminders(
+                    $scheduleService,
+                    Convocatoria::query()
+                        ->visibleToReviewer()
+                        ->orderBy('fecha_fin')
+                        ->limit(10)
+                        ->get(),
+                ),
             ]);
         }
 
@@ -95,6 +112,34 @@ class DashboardController extends Controller
             'unreadNotificationsCount' => $user->unreadNotifications()->count(),
             'plazaStatuses' => $this->teachingPlazaStatuses(),
         ]);
+    }
+
+    /**
+     * @param  Collection<int, Convocatoria>  $convocatorias
+     * @return list<array<string, mixed>>
+     */
+    private function scheduleReminders(
+        ConvocatoriaScheduleService $scheduleService,
+        Collection $convocatorias,
+    ): array {
+        $reminders = [];
+
+        foreach ($convocatorias as $convocatoria) {
+            foreach ($scheduleService->reminders($convocatoria) as $reminder) {
+                $reminders[] = [
+                    'convocatoria' => $convocatoria,
+                    ...$reminder,
+                ];
+            }
+        }
+
+        usort(
+            $reminders,
+            static fn (array $left, array $right): int => $left['fecha']->timestamp
+                <=> $right['fecha']->timestamp,
+        );
+
+        return array_slice($reminders, 0, 12);
     }
 
     private function reviewerEvaluationHistory(int $reviewerId): Collection

@@ -71,9 +71,10 @@ class OneDriveDocumentStorageTest extends TestCase
         $this->assertSame('postulaciones/'.$postulacion->id.'/archivo-inexistente.pdf', $documento->path);
     }
 
-    public function test_applicant_can_submit_documents_locally_without_onedrive_credentials(): void
+    public function test_applicant_documents_are_saved_to_the_sync_disk_without_graph_credentials(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         Http::preventStrayRequests();
 
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
@@ -88,7 +89,16 @@ class OneDriveDocumentStorageTest extends TestCase
         }
 
         $this->actingAs($applicant)
-            ->post(route('postulaciones.store', $convocatoria), ['documentos' => $documents])
+            ->post(route('postulaciones.store', $convocatoria), [
+                'documentos' => $documents,
+                'perfil' => [
+                    'nombre_completo' => 'Ana López Ruiz',
+                    'clave_presupuestal' => 'DOC-TEST',
+                    'diagonal' => 'DIA-TEST',
+                    'email' => $applicant->email,
+                    'antiguedad' => '3 años',
+                ],
+            ])
             ->assertRedirect(route('dashboard'));
 
         $postulacion = Postulacion::query()->with('documentos')->firstOrFail();
@@ -96,8 +106,8 @@ class OneDriveDocumentStorageTest extends TestCase
         Http::assertNothingSent();
 
         foreach ($postulacion->documentos as $documento) {
-            $this->assertSame('local', $documento->storage_disk);
-            Storage::disk('local')->assertExists($documento->path);
+            $this->assertSame('onedrive_sync', $documento->storage_disk);
+            Storage::disk('onedrive_sync')->assertExists($documento->path);
         }
     }
 

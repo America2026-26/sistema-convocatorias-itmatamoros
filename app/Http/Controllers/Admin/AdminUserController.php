@@ -23,6 +23,10 @@ class AdminUserController extends Controller
     public function index(): View
     {
         return view('admin.users.index', [
+            'pendingAccountsCount' => User::query()
+                ->where('role', User::ROLE_USER)
+                ->whereIn('account_status', User::ACCOUNT_REVIEW_STATUSES)
+                ->count(),
             'users' => User::query()
                 ->whereIn('role', User::MANAGED_ROLES)
                 ->orderBy('name')

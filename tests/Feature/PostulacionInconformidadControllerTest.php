@@ -18,6 +18,7 @@ class PostulacionInconformidadControllerTest extends TestCase
     public function test_applicant_can_submit_one_appeal_and_administrators_receive_a_copy(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $admin = User::factory()->create(['role' => User::ROLE_ADMIN]);
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $reviewer = User::factory()->create(['role' => User::ROLE_REVIEWER]);
@@ -56,7 +57,8 @@ class PostulacionInconformidadControllerTest extends TestCase
         $this->assertSame(Postulacion::FINAL_STATUS_NOT_APPROVED, $inconformidad->resultado_original);
         $this->assertSame($originalResultPath, $inconformidad->documento_resultado_original_path);
         $this->assertSame($reviewer->id, $inconformidad->resultado_original_revisado_por);
-        Storage::disk('local')->assertExists($inconformidad->documento_path);
+        $this->assertSame('onedrive_sync', $inconformidad->documento_storage_disk);
+        Storage::disk('onedrive_sync')->assertExists($inconformidad->documento_path);
         $this->assertDatabaseHas('audit_logs', [
             'event' => 'postulacion.inconformidad_submitted',
             'actor_id' => $applicant->id,
@@ -94,6 +96,7 @@ class PostulacionInconformidadControllerTest extends TestCase
     public function test_applicant_can_submit_an_appeal_on_the_tenth_natural_day_after_the_decision(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $this->travelTo('2026-12-11 12:00:00');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $postulacion = Postulacion::create([
@@ -125,6 +128,7 @@ class PostulacionInconformidadControllerTest extends TestCase
     public function test_applicant_cannot_submit_an_appeal_after_ten_natural_days(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $this->travelTo('2026-12-12 12:00:00');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $postulacion = Postulacion::create([
@@ -153,12 +157,13 @@ class PostulacionInconformidadControllerTest extends TestCase
             ->assertSessionHasErrors('inconformidad');
 
         $this->assertDatabaseCount('inconformidades', 0);
-        $this->assertSame([], Storage::disk('local')->allFiles('inconformidades'));
+        $this->assertSame([], Storage::disk('onedrive_sync')->allFiles('inconformidades'));
     }
 
     public function test_applicant_cannot_submit_an_appeal_after_approval_or_submit_a_second_appeal(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $convocatoria = $this->createConvocatoria();
         $approvedPostulacion = Postulacion::create([
@@ -214,6 +219,7 @@ class PostulacionInconformidadControllerTest extends TestCase
     public function test_first_filter_rejection_does_not_open_inconformity_period(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $postulacion = Postulacion::create([
             'convocatoria_id' => $this->createConvocatoria()->id,
@@ -242,12 +248,13 @@ class PostulacionInconformidadControllerTest extends TestCase
             ]);
 
         $this->assertDatabaseCount('inconformidades', 0);
-        $this->assertSame([], Storage::disk('local')->allFiles('inconformidades'));
+        $this->assertSame([], Storage::disk('onedrive_sync')->allFiles('inconformidades'));
     }
 
     public function test_appeal_requires_a_reason_and_a_valid_pdf(): void
     {
         Storage::fake('local');
+        Storage::fake('onedrive_sync');
         $applicant = User::factory()->create(['role' => User::ROLE_USER]);
         $postulacion = Postulacion::create([
             'convocatoria_id' => $this->createConvocatoria()->id,
@@ -265,7 +272,7 @@ class PostulacionInconformidadControllerTest extends TestCase
 
         $this->assertDatabaseCount('inconformidades', 0);
         $this->assertDatabaseCount('notifications', 0);
-        $this->assertSame([], Storage::disk('local')->allFiles('inconformidades'));
+        $this->assertSame([], Storage::disk('onedrive_sync')->allFiles('inconformidades'));
     }
 
     private function createConvocatoria(): Convocatoria
